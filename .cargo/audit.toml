@@ -1,0 +1,37 @@
+# cargo-audit の許容リスト（baseline）。
+#
+# GPUI 0.2.2 系の推移依存に由来する既知 advisory を、PoC の直接コードで
+# 該当 API を使用していないことを確認したうえで受容する。判断の根拠と
+# 再評価条件は README.md の「依存監査（cargo-audit）の受容判断」を参照。
+#
+# ここに追加する場合は、対象 crate の利用有無と修正版への更新可否を
+# 確認し、README の受容判断も同時に更新すること。
+
+[advisories]
+ignore = [
+    "RUSTSEC-2026-0007", # bytes: BytesMut::reserve の整数オーバーフロー
+    "RUSTSEC-2026-0037", # quinn-proto: ゼロ長 STREAM フレームによる panic
+    "RUSTSEC-2026-0049", # rustls-webpki: CRL の Distribution Point 照合
+    "RUSTSEC-2026-0098", # rustls-webpki: URI 名への name constraints
+    "RUSTSEC-2026-0099", # rustls-webpki: ワイルドカード名の name constraints
+    "RUSTSEC-2026-0104", # rustls-webpki: CRL パースの panic
+    "RUSTSEC-2026-0185", # quinn-proto: 順序外ストリーム再構築のメモリ枯渇
+    "RUSTSEC-2026-0194", # quick-xml: 重複属性チェックの二次時間
+    "RUSTSEC-2026-0195", # quick-xml: 名前空間宣言のメモリ枯渇
+    "RUSTSEC-2026-0204", # crossbeam-epoch: 無効ポインタの fmt::Pointer
+    "RUSTSEC-2026-0258", # h2: 空 DATA フレームの無制限受信
+    "RUSTSEC-2026-0285", # rustls: TLS 1.3 暗号化レベルの境界
+    "RUSTSEC-2026-0338", # quinn-proto: ゼロ長 STREAM フレーム
+    "RUSTSEC-2026-0339", # quinn-proto: 接続 ID 退役の無制限増加
+    "RUSTSEC-2026-0340", # quinn-proto: ACK_FREQUENCY の ACK 遅延 panic
+    "RUSTSEC-2026-0342", # quinn-proto: ゼロ長 DATAGRAM の受信バッファ
+    "RUSTSEC-2026-0346", # rustls: Debug 実装による TLS 秘密情報の露出
+    "RUSTSEC-2026-0348", # rustls: Brotli 証明書展開の 1 GiB 確保
+    "RUSTSEC-2026-0349", # rustls: ServerHello による古典鍵交換への downgrade
+    "RUSTSEC-2026-0382", # rustls-webpki: 信頼しない中間証明書の受容
+    "RUSTSEC-2026-0462", # rmcp: Streamable HTTP の無制限バッファリング
+    "RUSTSEC-2026-0523", # quinn-proto: MAX_STREAM_DATA のストリーム上限
+    "RUSTSEC-2026-0524", # quinn-proto: Retry トークンによる panic/メモリ枯渇
+    "RUSTSEC-2026-0538", # quinn-udp: 切り詰め datagram 後の受信ループ
+    "RUSTSEC-2026-0592", # url: ネスト blob URL のスタックオーバーフロー
+]
