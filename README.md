@@ -75,16 +75,19 @@ cargo build --release
 
 ## 依存監査（cargo-audit）の受容判断
 
-CI の `audit` は無効化しています。`cargo audit` は GPUI 系の推移依存に
-26 件の既知 advisory（主に `quick-xml` / `quinn-proto` / `h2` 等）を報告します。
-これらは `gpui = "=0.2.2"` の推移依存であり、PoC の直接コードでは当該 API を
-使用していません。また `tokio = "=1.48.0"` の RUSTSEC-2026-0386 は
+CI の `audit` は有効化し、受容した advisory は `.cargo/audit.toml` の
+許容リストで管理しています。`cargo audit` は GPUI 系の推移依存に
+25 件の既知脆弱性（2026-12-04 時点、crate 重複を除く。主に `quick-xml` /
+`quinn-proto` / `h2` 等）と 24 件の警告（unmaintained / unsound / yanked）を
+報告します。これらは `gpui = "=0.2.2"` の推移依存であり、PoC の直接コードでは
+当該 API を使用していません。また `tokio = "=1.48.0"` の RUSTSEC-2026-0386 は
 `AsyncFd::*` の I/O safety 違反ですが、当リポジトリと cordis-rs の双方で
 `AsyncFd` は未使用です。修正版 tokio は mio 1.2 / libc 0.2.183 の連鎖更新を
 要求し、`zed-async-tar` の `xattr = "^0.2"` 制約と衝突してビルドが壊れます。
-したがって pin を維持し、監査結果は受容した上で記録しています。
-`AsyncFd` の使用を開始した場合、または gpui スタックを更新する場合は、
-この判断を再評価して `audit: true` に戻してください。
+したがって pin を維持し、脆弱性は許容リストで除外した上で、警告は可視のまま
+記録しています。`AsyncFd` の使用を開始した場合、または gpui スタックを
+更新する場合は、この判断を再評価し、`.cargo/audit.toml` の許容項目を
+見直してください。
 
 `cargo update` で lock を再生成すると両クレートが更新され、
 `xattr` / `ENOATTR` 周りでビルドが壊れる可能性があります。lock は勝手に

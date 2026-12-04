@@ -24,7 +24,9 @@ jobs:
         libxcb1-dev
         libxkbcommon-dev
         libxkbcommon-x11-dev
-      audit: false
+      # cargo audit を実行する。GPUI 系推移依存の既知 advisory は
+      # .cargo/audit.toml の許容リストで管理し、無効化はしない。
+      audit: true
       # §15: unsafe は lint でも検知してビルド失敗とする。
       clippy_args: "-D clippy::undocumented_unsafe_blocks"
       extra_gates: |
