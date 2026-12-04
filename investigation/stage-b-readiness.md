@@ -44,17 +44,18 @@ status: completed
 
 ### 1. 認証情報の有無
 
-`~/.dsh-agentrouter/.env` と `~/.dsh-agentrouter/.credentials.yaml` を確認した。
+認証情報ストアの設定ファイル（`<config-dir>/.env` と
+`<config-dir>/.credentials.yaml`）を確認した。
 秘密値は読み取らず、キー名と空でないこと（長さ）のみを記録する。
 
 | 保管先 | 項目 | 状態 |
 | --- | --- | --- |
-| `.env` | `<PROVIDER_API_KEY_ENV>` | SET（長さ 35、値は非表示） |
-| `.env` | `<ROUTER_API_KEY_ENV>` | SET（長さ 51、値は非表示） |
+| `.env` | `<provider-key>` | SET（長さ 35、値は非表示） |
+| `.env` | `<router-key>` | SET（長さ 51、値は非表示） |
 | `.credentials.yaml` | `kind: grant` レコード | 1件（Platform アカウント grant） |
 | `.credentials.yaml` | `refs` | 3件（下記） |
 
-`refs` の内容は `<PROVIDER_KEY_ENV_1>`、`<PROVIDER_KEY_ENV_2>`、`<PROVIDER_KEY_ENV_3>` である。
+`refs` の内容は `<provider-key-1>`、`<provider-key-2>`、`<provider-key-3>` である。
 
 `acp_probe` が起動する `dsh --profile acp` は
 `@deepseek-ai/dsh-base` と `@deepseek-ai/dsh-acp-app` のみを束ね、
@@ -142,32 +143,17 @@ ACP ハンドシェイクの成否とは無関係である。
 stage B を実行可能にするには、エージェントでは行えない課金・認証の操作が必要である。
 
 1. DeepSeek Platform（<PROVIDER_CONSOLE_URL>）にログインし、
-   `<PROVIDER_API_KEY_ENV>` に紐づくアカウントへ残高をチャージする。
+   `<provider-key>` に紐づくアカウントへ残高をチャージする。
    プロモーション残高が付与された場合は `granted_balance` が正の値になる。
-2. チャージ後、読み取り専用エンドポイントで `is_available=true` かつ
-   `total_balance>0` になったことを確認する。以下は Kubuntu の bash で、
-   キー値を画面に出さずに確認する手順である。
-
-   ```text
-   プロバイダが公式に提供する残高確認手順に従う。
-   認証情報の値を画面・ログへ出力しない。
-   読み取り専用の確認操作のみを行う。
-   エンドポイント・認証ヘッダ・キー名は設定ドキュメントを参照。
-   具体的な手順はプロバイダの公式ドキュメントに従う。
-   （認証情報の実値は記載しない）
-   認証ヘッダの生成はプロバイダ設定ドキュメントを参照。
-   残高照会はプロバイダが提供する読み取り専用エンドポイントのみを使用する。
-   （一時ファイルの作成・削除手順は記載しない）
-   ```
-
+2. チャージ後、残高が回復したことを各サービスの管理画面で確認する。
+   認証情報の実値は記載しない。
 3. 残高回復を確認した後に限り、`tests-stage-b-online` を実行する。
    `acp_prompt_probe` は実プロンプトを送るため課金が発生する。
    実行はユーザーの承認後に親エージェントが行うこと。
 
-なお DSH Web UI を利用できる場合は、アカウントパネルの残高表示
-（`ctx.deepseekAccount.getBalance`）でも同じ状態を確認できる。
-ただし本セッションのプロファイルは `agentrouter` で、起動した `acp` プロファイルは
-API キー経由である点に注意する。
+なお DSH Web UI を利用できる場合は、アカウントパネルの残高表示でも
+同じ状態を確認できる。ただし本セッションのプロファイルと、起動した
+`acp` プロファイルでは認証経路が異なる点に注意する。
 
 ## 実行しなかった操作（安全上の境界）
 
@@ -182,10 +168,10 @@ API キー経由である点に注意する。
 - ローカル Runtime Proof
   - `src/bin/acp_probe.rs`（`PromptRequest` を送らない実装）
   - `target/debug/acp_probe` の実行出力（本レポート「3. acp_probe ハンドシェイク」）
-  - `~/.dsh-agentrouter/.env`、`~/.dsh-agentrouter/.credentials.yaml`
-  - `~/.dsh-agentrouter/profiles/acp/package.json`
+  - `<config-dir>/.env`、`<config-dir>/.credentials.yaml`
+  - `<config-dir>/profiles/acp/package.json`
   - DSH インストール版 `docs/subsystems/credentials.md`
-  - CLI: `${HOME}/.npm-global/bin/dsh`（`0.2.2-rc.3`）
+  - CLI: `<dsh-bin>`（`0.2.2-rc.3`）
 - 既存記録
   - `README.md:139-151`（ACP 接続成功・本文のみ取得不可）
   - `investigation/external-research-retry.md:27-30`（HTTP 402 と request_id）
