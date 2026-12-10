@@ -10,7 +10,7 @@ use cordis_rs::Context;
 use cordis_rs::core_services::{ToolExecContext, ToolOutput, provide_fs, provide_tools};
 use cordis_rs::plugin_ports::{ToolFsConfig, mount_tool_fs};
 use gpui::{
-    App, Application, Context as GpuiContext, Render, SharedString, Window, div, prelude::*, rgb,
+    App, Context as GpuiContext, Render, SharedString, Window, div, prelude::*, rgb,
 };
 
 /// Environment variable holding the file to display when no CLI argument is
@@ -218,17 +218,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         panel.error.is_some()
     );
 
-    Application::new().run(move |cx: &mut App| {
+    gpui_platform::application().run(move |cx: &mut App| {
         let panel = cx.new(|_cx| panel.clone());
         // Check the result instead of discarding it: a failed window must be
         // reported on stderr with the same binary-name prefix as success.
-        match cx.open_window(Default::default(), |_window, _cx| panel.clone()) {
-            Ok(_window) => eprintln!("cordis_fs_ui: {}", window_log_line(true, "")),
-            Err(error) => eprintln!(
-                "cordis_fs_ui: {}",
-                window_log_line(false, &error.to_string())
-            ),
-        }
+        let window_task = cx.open_window(Default::default(), move |_window, _cx| panel.clone());
+        cx.spawn(async move |_cx| {
+            match window_task.await {
+                Ok(_window) => eprintln!("cordis_fs_ui: {}", window_log_line(true, "")),
+                Err(error) => eprintln!(
+                    "cordis_fs_ui: {}",
+                    window_log_line(false, &error.to_string())
+                ),
+            }
+        })
+        .detach();
     });
     Ok(())
 }

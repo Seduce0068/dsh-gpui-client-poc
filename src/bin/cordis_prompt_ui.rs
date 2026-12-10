@@ -26,7 +26,7 @@ use std::sync::Arc;
 use cordis_rs::Context;
 use cordis_rs::core_services::{LlmProvider, StreamChunk, provide_llm, provide_tools};
 use gpui::{
-    App, Application, Bounds, Context as GpuiContext, ElementInputHandler, EntityInputHandler,
+    App, Bounds, Context as GpuiContext, ElementInputHandler, EntityInputHandler,
     FocusHandle, Keystroke, KeystrokeEvent, Pixels, Point, Render, SharedString, UTF16Selection,
     Window, canvas, div, prelude::*, rgb,
 };
@@ -460,7 +460,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Ok::<_, String>(())
     })?;
 
-    Application::new().run(|cx: &mut App| {
+    gpui_platform::application().run(|cx: &mut App| {
         let panel = cx.new(|cx| {
             let mut panel = PromptPanel::new();
             panel.focus_handle = Some(cx.focus_handle());
@@ -472,19 +472,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .detach();
         let root = panel.clone();
-        match cx.open_window(Default::default(), |window, app| {
+        let window_task = cx.open_window(Default::default(), move |window, app| {
             // 入力欄をフォーカスしないと handle_input が登録されず、IME 確定文字が届かない。
-            if let Some(focus_handle) = &root.read(app).focus_handle {
-                focus_handle.focus(window);
+            if let Some(focus_handle) = root.read(app).focus_handle.clone() {
+                focus_handle.focus(window, app);
             }
             root.clone()
-        }) {
-            Ok(_window) => eprintln!("cordis_prompt_ui: {}", window_log_line(true, "")),
-            Err(error) => eprintln!(
-                "cordis_prompt_ui: {}",
-                window_log_line(false, &error.to_string())
-            ),
-        }
+        });
+        cx.spawn(async move |_cx| {
+            match window_task.await {
+                Ok(_window) => eprintln!("cordis_prompt_ui: {}", window_log_line(true, "")),
+                Err(error) => eprintln!(
+                    "cordis_prompt_ui: {}",
+                    window_log_line(false, &error.to_string())
+                ),
+            }
+        })
+        .detach();
     });
     Ok(())
 }

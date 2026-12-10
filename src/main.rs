@@ -4,7 +4,7 @@
 //! UI-shell feasibility check, not a working DSH client: the Host RPC and
 //! browser authentication layer are deliberately out of scope (see README).
 
-use gpui::{App, Application, Context, Render, SharedString, Window, div, prelude::*, px, rgb};
+use gpui::{App, Context, Render, SharedString, Window, div, prelude::*, px, rgb};
 
 /// One chat message in the local demo conversation.
 struct Message {
@@ -129,9 +129,10 @@ impl Render for ChatShell {
 }
 
 fn main() {
-    Application::new().run(|cx: &mut App| {
-        let _window = cx.open_window(Default::default(), |_window, cx| {
+    gpui_platform::application().run(|cx: &mut App| {
+        cx.open_window(Default::default(), |_window, cx| {
             cx.new(|_cx| ChatShell::new())
-        });
+        })
+        .detach_and_log_err(cx);
     });
 }

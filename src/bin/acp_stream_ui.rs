@@ -27,7 +27,7 @@ use agent_client_protocol::schema::{
 };
 use agent_client_protocol::{Agent, ByteStreams, Client, ConnectTo, ConnectionTo};
 use gpui::{
-    App, Application, Context as GpuiContext, Render, SharedString, Window, div, prelude::*, rgb,
+    App, Context as GpuiContext, Render, SharedString, Window, div, prelude::*, rgb,
 };
 use tokio::sync::Notify;
 use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
@@ -561,7 +561,7 @@ fn main() {
     let done = signal.done.clone();
     let producer = spawn_acp(buffer.clone(), signal.clone(), prompt, done.clone());
 
-    Application::new().run(move |cx: &mut App| {
+    gpui_platform::application().run(move |cx: &mut App| {
         let panel = cx.new(|_cx| StreamPanel {
             buffer: buffer.clone(),
         });
@@ -578,7 +578,7 @@ fn main() {
         // connect_with / prompt and routes it through kill + wait of the dsh
         // child, so the producer cannot outlive its window.
         let close_signal = signal.clone();
-        cx.on_window_closed(move |_cx: &mut App| {
+        cx.on_window_closed(move |_cx: &mut App, _window_id| {
             close_signal.complete();
         })
         .detach();
@@ -588,7 +588,7 @@ fn main() {
                 // A failed weak upgrade is reported as `false`, which stops the
                 // pump. `cx.notify()` in `refresh_from` repaints from the buffer.
                 app.update(|cx| weak_panel.update(cx, |panel, cx| panel.refresh_from(cx)))
-                    .is_ok_and(|result| result.is_ok())
+                    .is_ok()
             })
             .await;
         })
@@ -596,13 +596,17 @@ fn main() {
 
         // Check the result instead of discarding it: a failed window must be
         // reported on stderr with the same binary-name prefix as success.
-        match cx.open_window(Default::default(), |_window, _cx| panel.clone()) {
-            Ok(_window) => eprintln!("acp_stream_ui: {}", window_log_line(true, "")),
-            Err(error) => eprintln!(
-                "acp_stream_ui: {}",
-                window_log_line(false, &error.to_string())
-            ),
-        }
+        let window_task = cx.open_window(Default::default(), move |_window, _cx| panel.clone());
+        cx.spawn(async move |_cx| {
+            match window_task.await {
+                Ok(_window) => eprintln!("acp_stream_ui: {}", window_log_line(true, "")),
+                Err(error) => eprintln!(
+                    "acp_stream_ui: {}",
+                    window_log_line(false, &error.to_string())
+                ),
+            }
+        })
+        .detach();
     });
 
     // `complete()` is idempotent: normally the window-close hook already

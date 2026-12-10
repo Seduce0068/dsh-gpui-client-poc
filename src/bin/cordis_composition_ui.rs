@@ -20,7 +20,7 @@ use cordis_rs::plugin_ports::{
 };
 use cordis_rs::{Context, Lifecycle};
 use gpui::{
-    App, Application, Context as GpuiContext, Render, SharedString, Window, div, prelude::*, rgb,
+    App, Context as GpuiContext, Render, SharedString, Window, div, prelude::*, rgb,
 };
 
 /// Single source for the window-creation log line, kept pure so the
@@ -569,15 +569,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Both state directories are intentionally left in place: no startup
     // wipe, so neither a concurrent run nor a later restart erases state.
-    Application::new().run(move |cx: &mut App| {
+    gpui_platform::application().run(move |cx: &mut App| {
         let panel = cx.new(|_cx| CompositionPanel::new(lines.clone()));
-        match cx.open_window(Default::default(), |_window, _cx| panel.clone()) {
-            Ok(_window) => eprintln!("cordis_composition_ui: {}", window_log_line(true, "")),
-            Err(error) => eprintln!(
-                "cordis_composition_ui: {}",
-                window_log_line(false, &error.to_string())
-            ),
-        }
+        let window_task = cx.open_window(Default::default(), move |_window, _cx| panel.clone());
+        cx.spawn(async move |_cx| {
+            match window_task.await {
+                Ok(_window) => eprintln!("cordis_composition_ui: {}", window_log_line(true, "")),
+                Err(error) => eprintln!(
+                    "cordis_composition_ui: {}",
+                    window_log_line(false, &error.to_string())
+                ),
+            }
+        })
+        .detach();
     });
     Ok(())
 }

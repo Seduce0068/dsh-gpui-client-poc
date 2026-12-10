@@ -10,7 +10,7 @@ use cordis_rs::core_services::{provide_fs, provide_tools};
 use cordis_rs::ports::tool_fs::ToolFs;
 use cordis_rs::{Context, Fiber, Lifecycle};
 use gpui::{
-    App, Application, AsyncApp, Context as GpuiContext, Entity, Render, SharedString, Window, div,
+    App, AsyncApp, Context as GpuiContext, Entity, Render, SharedString, Window, div,
     prelude::*, rgb,
 };
 
@@ -44,16 +44,20 @@ fn window_log_line(opened: bool, detail: &str) -> String {
 /// (instead of `let _ = cx.open_window(...)`) preserves the existing
 /// success/failure messages while making the wording regression-testable.
 fn open_panel_window(panel: Entity<TogglePanel>, cx: &mut App) {
-    match cx.open_window(Default::default(), |_window, _cx| panel.clone()) {
-        Ok(_window) => eprintln!(
-            "cordis_composition_toggle_ui: {}",
-            window_log_line(true, "")
-        ),
-        Err(error) => eprintln!(
-            "cordis_composition_toggle_ui: {}",
-            window_log_line(false, &error.to_string())
-        ),
-    }
+    let window_task = cx.open_window(Default::default(), move |_window, _cx| panel.clone());
+    cx.spawn(async move |_cx| {
+        match window_task.await {
+            Ok(_window) => eprintln!(
+                "cordis_composition_toggle_ui: {}",
+                window_log_line(true, "")
+            ),
+            Err(error) => eprintln!(
+                "cordis_composition_toggle_ui: {}",
+                window_log_line(false, &error.to_string())
+            ),
+        }
+    })
+    .detach();
 }
 
 struct ToggleState {
@@ -198,7 +202,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .build()?;
     let state = runtime.block_on(build_state())?;
 
-    Application::new().run(move |cx: &mut App| {
+    gpui_platform::application().run(move |cx: &mut App| {
         let mut panel = TogglePanel {
             state: state.clone(),
             status: SharedString::from(status_line("active")),

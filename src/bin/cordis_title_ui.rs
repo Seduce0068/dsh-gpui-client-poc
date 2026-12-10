@@ -12,7 +12,7 @@ use cordis_rs::core_services::{
 };
 use cordis_rs::plugin_ports::{SessionTitleLlm, mount_session_title_llm};
 use gpui::{
-    App, Application, AsyncApp, Context as GpuiContext, Entity, Render, SharedString, Window, div,
+    App, AsyncApp, Context as GpuiContext, Entity, Render, SharedString, Window, div,
     prelude::*, rgb,
 };
 
@@ -118,13 +118,17 @@ fn window_log_line(opened: bool, detail: &str) -> String {
 
 /// The one place this binary creates its window; the result is never discarded.
 fn open_panel_window(panel: Entity<TitlePanel>, cx: &mut App) {
-    match cx.open_window(Default::default(), |_window, _cx| panel.clone()) {
-        Ok(_window) => eprintln!("cordis_title_ui: {}", window_log_line(true, "")),
-        Err(error) => eprintln!(
-            "cordis_title_ui: {}",
-            window_log_line(false, &error.to_string())
-        ),
-    }
+    let window_task = cx.open_window(Default::default(), move |_window, _cx| panel.clone());
+    cx.spawn(async move |_cx| {
+        match window_task.await {
+            Ok(_window) => eprintln!("cordis_title_ui: {}", window_log_line(true, "")),
+            Err(error) => eprintln!(
+                "cordis_title_ui: {}",
+                window_log_line(false, &error.to_string())
+            ),
+        }
+    })
+    .detach();
 }
 
 /// Initialize the title services on the GPUI executor and feed the outcome
@@ -170,7 +174,7 @@ impl Render for TitlePanel {
 }
 
 fn main() {
-    Application::new().run(move |cx: &mut App| {
+    gpui_platform::application().run(move |cx: &mut App| {
         let panel = cx.new(|_cx| TitlePanel {
             rows: Arc::new(Vec::new()),
             error: None,

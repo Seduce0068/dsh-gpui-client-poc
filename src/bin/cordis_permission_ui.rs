@@ -25,7 +25,7 @@ use cordis_rs::core_services::{
     ToolOutput, provide_approval, provide_permission_presets, provide_tools,
 };
 use gpui::{
-    App, Application, Context as GpuiContext, Render, SharedString, Window, div, prelude::*, rgb,
+    App, Context as GpuiContext, Render, SharedString, Window, div, prelude::*, rgb,
 };
 
 const PRESETS: [&str; 3] = ["read-only", "workspace-write", "danger-full-access"];
@@ -363,20 +363,24 @@ fn main() {
         trace: ApprovalTrace::default(),
     }));
     let answer_mode = AnswerMode::from_env();
-    Application::new().run(move |cx: &mut App| {
+    gpui_platform::application().run(move |cx: &mut App| {
         let panel = cx.new(|_cx| PermissionPanel {
             state: state.clone(),
             answer_mode,
         });
         // Check the result instead of discarding it: a failed window must be
         // reported on stderr with the same binary-name prefix as success.
-        match cx.open_window(Default::default(), |_window, _cx| panel.clone()) {
-            Ok(_window) => eprintln!("cordis_permission_ui: {}", window_log_line(true, "")),
-            Err(error) => eprintln!(
-                "cordis_permission_ui: {}",
-                window_log_line(false, &error.to_string())
-            ),
-        }
+        let window_task = cx.open_window(Default::default(), move |_window, _cx| panel.clone());
+        cx.spawn(async move |_cx| {
+            match window_task.await {
+                Ok(_window) => eprintln!("cordis_permission_ui: {}", window_log_line(true, "")),
+                Err(error) => eprintln!(
+                    "cordis_permission_ui: {}",
+                    window_log_line(false, &error.to_string())
+                ),
+            }
+        })
+        .detach();
     });
 }
 

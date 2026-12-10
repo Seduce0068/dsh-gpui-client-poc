@@ -23,7 +23,7 @@ use cordis_rs::core_services::{
 };
 use cordis_rs::plugin_ports::{ToolBashConfig, ToolFsConfig, mount_tool_bash, mount_tool_fs};
 use gpui::{
-    App, Application, Context as GpuiContext, Render, SharedString, Window, div, prelude::*, rgb,
+    App, Context as GpuiContext, Render, SharedString, Window, div, prelude::*, rgb,
 };
 
 /// Host-side allowed-root policy: every fs tool call is confined to the
@@ -287,15 +287,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         run.final_text
     );
 
-    Application::new().run(move |cx: &mut App| {
+    gpui_platform::application().run(move |cx: &mut App| {
         let panel = cx.new(|_cx| AgentPanel::from_run(&run));
-        match cx.open_window(Default::default(), |_window, _cx| panel.clone()) {
-            Ok(_window) => eprintln!("cordis_agent_ui: {}", window_log_line(true, "")),
-            Err(error) => eprintln!(
-                "cordis_agent_ui: {}",
-                window_log_line(false, &error.to_string())
-            ),
-        }
+        let window_task = cx.open_window(Default::default(), move |_window, _cx| panel.clone());
+        cx.spawn(async move |_cx| {
+            match window_task.await {
+                Ok(_window) => eprintln!("cordis_agent_ui: {}", window_log_line(true, "")),
+                Err(error) => eprintln!(
+                    "cordis_agent_ui: {}",
+                    window_log_line(false, &error.to_string())
+                ),
+            }
+        })
+        .detach();
     });
     Ok(())
 }
