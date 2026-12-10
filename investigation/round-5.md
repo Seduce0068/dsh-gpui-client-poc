@@ -1,3 +1,12 @@
+---
+type: Reference
+description: "ラウンド5: 実実行観察・エッジケース・将来性・自己監査の並列調査結果。"
+tags:
+  - investigation
+  - round-5
+  - dsh-gpui-client-poc
+---
+
 # ラウンド5: 実実行観察・エッジケース・将来性・自己監査
 
 日時: 2026-11-17T20:57+09:00 頃
