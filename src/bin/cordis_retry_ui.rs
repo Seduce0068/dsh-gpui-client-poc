@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 use cordis_rs::Context;
 use cordis_rs::core_services::{AgentLoop, LlmRequest, RetryPolicy, provide_llm, provide_tools};
 use gpui::{
-    App, Application, Context as GpuiContext, Render, SharedString, Window, div, prelude::*, rgb,
+    App, Context as GpuiContext, Render, SharedString, Window, div, prelude::*, rgb,
 };
 
 /// Hard-coded provider error injected by the local stub. Deliberately not an
@@ -276,17 +276,21 @@ fn main() {
         // The stub was never reached, so there is no injected error to show.
         injected_error: None,
     });
-    Application::new().run(move |cx: &mut App| {
+    gpui_platform::application().run(move |cx: &mut App| {
         let panel = cx.new(|_cx| RetryPanel {
             report: report.clone(),
         });
-        match cx.open_window(Default::default(), |_window, _cx| panel.clone()) {
-            Ok(_window) => eprintln!("cordis_retry_ui: {}", window_log_line(true, "")),
-            Err(error) => eprintln!(
-                "cordis_retry_ui: {}",
-                window_log_line(false, &error.to_string())
-            ),
-        }
+        let window_task = cx.open_window(Default::default(), move |_window, _cx| panel.clone());
+        cx.spawn(async move |_cx| {
+            match window_task.await {
+                Ok(_window) => eprintln!("cordis_retry_ui: {}", window_log_line(true, "")),
+                Err(error) => eprintln!(
+                    "cordis_retry_ui: {}",
+                    window_log_line(false, &error.to_string())
+                ),
+            }
+        })
+        .detach();
     });
 }
 

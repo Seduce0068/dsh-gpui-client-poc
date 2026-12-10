@@ -18,7 +18,7 @@ use cordis_rs::core_services::{
     provide_llm, provide_sessions, provide_system_prompt, provide_token_meter, provide_tools,
 };
 use gpui::{
-    App, Application, AsyncApp, Context as GpuiContext, KeystrokeEvent, Render, SharedString,
+    App, AsyncApp, Context as GpuiContext, KeystrokeEvent, Render, SharedString,
     Window, div, prelude::*, rgb,
 };
 
@@ -278,7 +278,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .build()?;
     let agent = runtime.block_on(build_agent())?;
 
-    Application::new().run(move |cx: &mut App| {
+    gpui_platform::application().run(move |cx: &mut App| {
         let panel = cx.new(|_cx| PromptAgentPanel::new());
         cx.observe_keystrokes({
             let panel = panel.clone();
@@ -310,13 +310,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         })
         .detach();
-        match cx.open_window(Default::default(), |_window, _cx| panel.clone()) {
-            Ok(_window) => eprintln!("cordis_prompt_agent_ui: {}", window_log_line(true, "")),
-            Err(error) => eprintln!(
-                "cordis_prompt_agent_ui: {}",
-                window_log_line(false, &error.to_string())
-            ),
-        }
+        let window_task = cx.open_window(Default::default(), move |_window, _cx| panel.clone());
+        cx.spawn(async move |_cx| {
+            match window_task.await {
+                Ok(_window) => eprintln!("cordis_prompt_agent_ui: {}", window_log_line(true, "")),
+                Err(error) => eprintln!(
+                    "cordis_prompt_agent_ui: {}",
+                    window_log_line(false, &error.to_string())
+                ),
+            }
+        })
+        .detach();
     });
     Ok(())
 }
