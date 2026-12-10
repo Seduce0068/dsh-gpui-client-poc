@@ -199,4 +199,18 @@ mod tests {
             "`/compact` must come from the plugin, not bootstrap: {visible:?}"
         );
     }
+
+    #[tokio::test]
+    async fn visible_commands_returns_service_not_found_when_commands_absent() {
+        let ctx = Context::root("gpui-bridge-no-commands-test");
+        // `commands` is intentionally not provided.
+        let error = visible_commands(&ctx)
+            .expect_err("missing commands service must be an error, not an empty list");
+        match error {
+            Error::ServiceNotFound(name) => {
+                assert_eq!(name, "commands", "error must name the missing service");
+            }
+            other => panic!("expected ServiceNotFound, got {other:?}"),
+        }
+    }
 }

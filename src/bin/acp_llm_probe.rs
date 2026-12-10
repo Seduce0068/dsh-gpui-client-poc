@@ -514,6 +514,38 @@ mod tests {
         }
     }
 
+    /// Boundary: composite messages keep the more specific cause's priority
+    /// regardless of mention order (balance > rate-limit > auth > disconnect).
+    #[test]
+    fn composite_message_priority_favors_specific_cause() {
+        let cases = [
+            (
+                "insufficient balance and 401 unauthorized",
+                AcpFailureKind::Balance,
+            ),
+            (
+                "401 unauthorized: insufficient balance",
+                AcpFailureKind::Balance,
+            ),
+            (
+                "429 rate limited, token expired",
+                AcpFailureKind::RateLimited,
+            ),
+            ("token expired with 429", AcpFailureKind::RateLimited),
+            (
+                "auth failure: 429 insufficient balance",
+                AcpFailureKind::Balance,
+            ),
+        ];
+        for (message, expected) in cases {
+            assert_eq!(
+                AcpFailureKind::classify(message),
+                expected,
+                "unexpected class for composite message: {message}"
+            );
+        }
+    }
+
     #[test]
     fn every_failure_kind_has_a_distinct_actionable_hint() {
         let hints: Vec<_> = [

@@ -75,7 +75,7 @@ async fn stream_prompt_over_with_correlation(
                     if let SessionUpdate::AgentMessageChunk(chunk) = &notification.update
                         && let ContentBlock::Text(text) = &chunk.content
                     {
-                        println!("chunk: {}", text.text);
+                        emit(ProbeStream::Stdout, &format!("chunk: {}", text.text));
                         capture.lock().await.push(text.text.clone());
                     }
                     Ok(())
@@ -175,8 +175,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (collected, outcome) = result
         .map_err(|error| Box::<dyn std::error::Error>::from(redact_secrets(&error.to_string())))?;
     // Final stdout guard: never print a raw ACP/model outcome line.
-    println!("{}", redact_secrets(&outcome));
-    println!("captured {} chunk(s)", collected.len());
+    emit(ProbeStream::Stdout, &redact_secrets(&outcome));
+    emit(
+        ProbeStream::Stdout,
+        &format!("captured {} chunk(s)", collected.len()),
+    );
     Ok(())
 }
 
@@ -195,9 +198,9 @@ mod tests {
     use tokio::io::AsyncWriteExt;
 
     use super::{
-        DEFAULT_PROMPT, DshCorrelation, MAX_PROMPT_CHARS, PROMPT_ENV, model_error_outcome,
-        redact_secrets, redaction_key, resolve_prompt, spawn_stderr_capture, stream_prompt_over,
-        stream_prompt_over_with_correlation,
+        DEFAULT_PROMPT, DshCorrelation, MAX_PROMPT_CHARS, PROMPT_ENV, ProbeStream,
+        model_error_outcome, redact_secrets, redaction_key, resolve_prompt, spawn_stderr_capture,
+        start_capture, stream_prompt_over, stream_prompt_over_with_correlation, take_capture,
     };
 
     const SESSION_ID: &str = "offline-stream-session";
@@ -321,6 +324,34 @@ mod tests {
         assert_eq!(
             *observed.prompt.lock().unwrap(),
             Some((SessionId::from(SESSION_ID), prompt))
+        );
+    }
+
+    /// Regression: chunk lines are routed through the shared `emit` so
+    /// `OUTPUT_CAPTURE` can verify the stream without touching global stdout.
+    #[tokio::test]
+    async fn stream_chunk_lines_are_emitted_to_stdout_via_capture() {
+        let observed = Arc::new(Observed::default());
+        let client_channel = spawn_fake_agent(&["2+2", "=4"], Arc::clone(&observed));
+        let cwd = TestTempDir::new("stream-capture");
+        start_capture();
+        let (collected, _outcome) = stream_prompt_over(
+            cwd.path().to_path_buf(),
+            "1+1은?".to_string(),
+            client_channel,
+        )
+        .await
+        .expect("offline stream run should succeed");
+        let lines = take_capture();
+
+        assert_eq!(collected, vec!["2+2".to_string(), "=4".to_string()]);
+        assert_eq!(
+            lines,
+            vec![
+                (ProbeStream::Stdout, "chunk: 2+2".to_string()),
+                (ProbeStream::Stdout, "chunk: =4".to_string()),
+            ],
+            "chunk lines must be routed to stdout and captured verbatim"
         );
     }
 

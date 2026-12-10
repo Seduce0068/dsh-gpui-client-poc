@@ -901,7 +901,19 @@ mod tests {
         // involved, so this can only happen through `Notify::notify_one`.
         signal.changed();
         signal.changed();
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        // Wait for at least one repaint instead of sleeping a fixed 20 ms: the
+        // pump is notification-driven, so yielding lets it run immediately while
+        // the timeout only bounds a genuinely stalled pump.
+        let repaints_seen = tokio::time::timeout(Duration::from_secs(1), async {
+            loop {
+                if repaints.load(Ordering::SeqCst) >= 1 {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        assert!(repaints_seen.is_ok(), "pump must repaint after a change");
         assert!(repaints.load(Ordering::SeqCst) >= 1);
 
         // Simulate the window-close hook firing.
@@ -1312,13 +1324,18 @@ mod tests {
         let done = signal.done.clone();
 
         let cancel_done = done.clone();
+        let cancel_armed = Arc::new(tokio::sync::Notify::new());
+        let armed = Arc::clone(&cancel_armed);
         tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            armed.notified().await;
             cancel_done.cancel();
         });
 
-        let status = tokio::time::timeout(
-            Duration::from_secs(2),
+        // Drive `run_acp_turn` as a task so the main task can first let it be
+        // polled (and park on the pending connect) before arming the cancel.
+        // A fixed sleep is unnecessary: yielding hands control to the turn
+        // task, and the cancel only fires once the connect is actually pending.
+        let turn = tokio::spawn(async move {
             run_acp_turn(
                 client_channel,
                 PathBuf::from("/tmp/acp-stream-ui"),
@@ -1327,10 +1344,16 @@ mod tests {
                 &signal,
                 &correlation,
                 &done,
-            ),
-        )
-        .await
-        .expect("an in-flight turn must end when the window closes");
+            )
+            .await
+        });
+        tokio::task::yield_now().await;
+        cancel_armed.notify_one();
+
+        let status = tokio::time::timeout(Duration::from_secs(2), turn)
+            .await
+            .expect("an in-flight turn must end when the window closes")
+            .expect("turn task must not panic");
         assert!(status.contains("cancelled"), "{status}");
     }
 }

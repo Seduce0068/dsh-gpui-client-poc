@@ -63,7 +63,7 @@ async fn prompt_over_with_correlation(
                 .block_task()
                 .await?;
             correlation.set_session_id(session.session_id.to_string());
-            eprintln!("{}", format_prompt_echo(&prompt));
+            emit(ProbeStream::Stderr, &format_prompt_echo(&prompt));
             let response = connection
                 .send_request(PromptRequest::new(
                     session.session_id,
@@ -71,7 +71,10 @@ async fn prompt_over_with_correlation(
                 ))
                 .block_task()
                 .await?;
-            eprintln!("stop_reason = {:?}", response.stop_reason);
+            emit(
+                ProbeStream::Stderr,
+                &format!("stop_reason = {:?}", response.stop_reason),
+            );
             Ok(response.stop_reason)
         })
         .await
@@ -158,8 +161,9 @@ mod tests {
     use tokio::io::AsyncWriteExt;
 
     use super::{
-        DEFAULT_PROMPT, DshCorrelation, MAX_PROMPT_CHARS, PROMPT_ENV, prompt_over, redact_secrets,
-        redaction_key, resolve_patch_path, resolve_prompt, spawn_stderr_capture,
+        DEFAULT_PROMPT, DshCorrelation, MAX_PROMPT_CHARS, PROMPT_ENV, ProbeStream, prompt_over,
+        redact_secrets, redaction_key, resolve_patch_path, resolve_prompt, spawn_stderr_capture,
+        start_capture, take_capture,
     };
 
     const SESSION_ID: &str = "offline-prompt-session";
@@ -255,6 +259,35 @@ mod tests {
             let _ = builder.connect_to(agent_channel).await;
         });
         client_channel
+    }
+
+    /// Regression: prompt echo and stop_reason are routed through the shared
+    /// `emit` so `OUTPUT_CAPTURE` can verify the stream without touching
+    /// global stderr.
+    #[tokio::test]
+    async fn prompt_echo_and_stop_reason_are_emitted_to_stderr_via_capture() {
+        let observed = Arc::new(Observed::default());
+        let client_channel = spawn_fake_agent(Arc::clone(&observed));
+        let cwd = TestTempDir::new("prompt-capture");
+        start_capture();
+        let stop_reason = prompt_over(
+            cwd.path().to_path_buf(),
+            "1+1は？".to_string(),
+            client_channel,
+        )
+        .await
+        .expect("offline prompt should succeed");
+        let lines = take_capture();
+
+        assert_eq!(format!("{stop_reason:?}"), "EndTurn");
+        assert_eq!(
+            lines,
+            vec![
+                (ProbeStream::Stderr, "prompt => 1+1は？".to_string()),
+                (ProbeStream::Stderr, "stop_reason = EndTurn".to_string()),
+            ],
+            "prompt echo and stop_reason must be routed to stderr and captured verbatim"
+        );
     }
 
     #[tokio::test]
