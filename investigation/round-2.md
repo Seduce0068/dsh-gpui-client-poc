@@ -1,3 +1,12 @@
+---
+type: Reference
+description: "ラウンド2: 外部/上流リサーチと検証戦略の5角度並列調査結果。"
+tags:
+  - investigation
+  - round-2
+  - dsh-gpui-client-poc
+---
+
 # ラウンド2: 外部/上流リサーチ + 検証戦略
 
 日時: 2026-11-17T19:51+09:00 頃

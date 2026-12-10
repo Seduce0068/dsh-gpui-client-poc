@@ -1,3 +1,12 @@
+---
+type: Reference
+description: "ラウンド4: ラウンド1〜3の高インパクト主張に対する敵対的妥当性検証結果。"
+tags:
+  - investigation
+  - round-4
+  - dsh-gpui-client-poc
+---
+
 # ラウンド4: 敵対的妥当性検証（主張の反証）
 
 日時: 2026-11-17T20:37+09:00 頃

@@ -1,3 +1,12 @@
+---
+type: Reference
+description: "ラウンド3: セキュリティ・ビルド・依存ライセンス・整理・GitHub の実測監査結果。"
+tags:
+  - investigation
+  - round-3
+  - dsh-gpui-client-poc
+---
+
 # ラウンド3: 実測監査（セキュリティ / ビルド / 依存ライセンス / 整理 / GitHub）
 
 日時: 2026-11-17T20:16+09:00 頃

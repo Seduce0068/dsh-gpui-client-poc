@@ -1,3 +1,12 @@
+---
+type: Reference
+description: "ラウンド1: コードベース監査・ドキュメント照合・UX発想の5角度並列調査結果。"
+tags:
+  - investigation
+  - round-1
+  - dsh-gpui-client-poc
+---
+
 # ラウンド1: コードベース監査 + ドキュメント照合 + UX発想
 
 日時: 2026-11-17T19:17+09:00 頃

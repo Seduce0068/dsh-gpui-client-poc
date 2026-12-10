@@ -1,3 +1,12 @@
+---
+type: Reference
+description: "dsh-gpui-client-poc の残タスク・機能追加案調査ログ。ラウンド1〜6の進捗と既知未実装項目を記録する。"
+tags:
+  - investigation
+  - dsh-gpui-client-poc
+  - reference
+---
+
 # 残タスク・機能追加案 調査ログ
 
 目的（ユーザー回答）: 未知の残タスク、機能追加案などを調査する。エージェントチームをふんだんに使う。5回繰り返し、6回目で重複、妥当性などを吸収する。
