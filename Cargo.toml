@@ -7,7 +7,7 @@ description = "PoC: a GPUI-native chat client shell for DeepSeek Harness"
 license = "AGPL-3.0-or-later"
 
 [dependencies]
-agent-client-protocol = "5.7"
+agent-client-protocol = "5.8"
 cordis-rs = { git = "https://github.com/Seduce0068/cordis-rs", tag = "v0.428.0" }
 futures = "0.3"
 # xattr 0.2.3 requires libc::ENOATTR, removed in libc 0.2.190.
