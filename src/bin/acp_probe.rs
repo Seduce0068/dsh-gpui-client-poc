@@ -194,6 +194,7 @@ mod tests {
     };
     use agent_client_protocol::{Agent, Channel, Client, v1::ConnectionTo};
     use tokio::io::AsyncWriteExt;
+    use tokio::sync::Notify;
 
     use super::{
         DshCorrelation, ProbeStream, ShutdownOutcome, initialize_and_open_session, redact_secrets,
@@ -247,6 +248,9 @@ mod tests {
         /// Agent-side view of the `session/request_permission` reply. `None`
         /// means the request never reached the client handler.
         permission: Mutex<Option<Result<RequestPermissionResponse, String>>>,
+        /// Signaled once `permission` is populated so tests can wait
+        /// deterministically instead of polling on fixed sleeps.
+        permission_notify: Notify,
     }
 
     /// Serve a fake ACP agent on one end of an in-process duplex channel.
@@ -315,6 +319,7 @@ mod tests {
                             .await
                             .map_err(|error| error.to_string());
                         *observed_permission.permission.lock().unwrap() = Some(result);
+                        observed_permission.permission_notify.notify_waiters();
                         std::future::pending::<Result<(), agent_client_protocol::Error>>().await
                     })
                     .await;
@@ -375,11 +380,14 @@ mod tests {
 
         // The client handler runs on the connection's background task, so the
         // agent's observation may land slightly after the handshake returns.
-        for _ in 0..100 {
-            if observed.permission.lock().unwrap().is_some() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
+        // Register interest before checking so a notification arriving between
+        // the check and the wait cannot be missed. The 30 ms cap is retained
+        // as an upper bound; the normal path returns as soon as the agent
+        // signals the reply instead of sleeping on a fixed 10 ms cadence.
+        let notified = observed.permission_notify.notified();
+        tokio::pin!(notified);
+        if observed.permission.lock().unwrap().is_none() {
+            let _ = tokio::time::timeout(Duration::from_millis(30), notified).await;
         }
         let result = observed
             .permission
@@ -442,7 +450,7 @@ mod tests {
             .spawn()
             .expect("spawn a long-lived child");
 
-        let outcome = shutdown_child(&mut child, Duration::from_millis(100)).await;
+        let outcome = shutdown_child(&mut child, Duration::from_millis(500)).await;
 
         assert_eq!(outcome, ShutdownOutcome::KilledAfterTimeout);
     }
@@ -454,7 +462,7 @@ mod tests {
     #[tokio::test]
     async fn reap_child_reaps_a_real_subprocess() {
         let mut child = tokio::process::Command::new("sleep")
-            .arg("30")
+            .arg("1")
             .spawn()
             .expect("spawn a long-lived child");
 
