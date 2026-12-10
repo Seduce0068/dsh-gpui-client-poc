@@ -5,11 +5,11 @@
 //! rendered with a `[dsh pid=… session=…]` correlation id. Both the drain and
 //! the redaction policy are regression-tested offline.
 
-use agent_client_protocol::schema::{
-    ContentBlock, InitializeRequest, NewSessionRequest, PromptRequest, ProtocolVersion, StopReason,
-    TextContent,
+use agent_client_protocol::schema::ProtocolVersion;
+use agent_client_protocol::v1::schema::{
+    ContentBlock, InitializeRequest, NewSessionRequest, PromptRequest, StopReason, TextContent,
 };
-use agent_client_protocol::{Agent, ByteStreams, Client, ConnectTo, ConnectionTo};
+use agent_client_protocol::{Agent, ByteStreams, Client, ConnectTo, v1::ConnectionTo};
 use std::path::PathBuf;
 use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 
@@ -51,7 +51,7 @@ async fn prompt_over_with_correlation(
     correlation: DshCorrelation,
 ) -> Result<StopReason, String> {
     Client
-        .builder()
+        .v1()
         .name("dsh-gpui-prompt-probe")
         .connect_with(transport, |connection: ConnectionTo<Agent>| async move {
             connection
@@ -150,7 +150,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
-    use agent_client_protocol::schema::{
+    use agent_client_protocol::v1::schema::{
         ContentBlock, InitializeRequest, InitializeResponse, NewSessionRequest, NewSessionResponse,
         PromptRequest, PromptResponse, SessionId, StopReason,
     };
@@ -219,7 +219,7 @@ mod tests {
         let observed_prompt = Arc::clone(&observed);
         tokio::spawn(async move {
             let builder = Agent
-                .builder()
+                .v1()
                 .name("offline-fake-agent")
                 .on_receive_request(
                     async move |request: InitializeRequest, responder, _cx| {

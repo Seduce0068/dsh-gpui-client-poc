@@ -29,11 +29,12 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use agent_client_protocol::schema::{
-    ContentBlock, InitializeRequest, NewSessionRequest, PromptRequest, ProtocolVersion,
-    SessionNotification, SessionUpdate, TextContent,
+use agent_client_protocol::schema::ProtocolVersion;
+use agent_client_protocol::v1::schema::{
+    ContentBlock, InitializeRequest, NewSessionRequest, PromptRequest, SessionNotification,
+    SessionUpdate, TextContent,
 };
-use agent_client_protocol::{Agent, ByteStreams, Client, ConnectTo, ConnectionTo};
+use agent_client_protocol::{Agent, ByteStreams, Client, ConnectTo, v1::ConnectionTo};
 use cordis_rs::Context;
 use cordis_rs::core_services::{
     AgentLoop, LlmRequest, from_async_text, provide_llm, provide_tools,
@@ -215,7 +216,7 @@ async fn acp_prompt_over_with_correlation(
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
 
     Client
-        .builder()
+        .v1()
         .name("cordis-acp-llm-probe")
         .on_receive_notification(
             move |notification: SessionNotification, _cx| {
@@ -363,12 +364,12 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use agent_client_protocol::schema::{
+    use agent_client_protocol::v1::schema::{
         ContentBlock, ContentChunk, InitializeRequest, InitializeResponse, NewSessionRequest,
         NewSessionResponse, PromptRequest, PromptResponse, SessionId, SessionNotification,
         SessionUpdate, StopReason, TextContent,
     };
-    use agent_client_protocol::{Agent, Channel, Client, ConnectionTo};
+    use agent_client_protocol::{Agent, Channel, Client, v1::ConnectionTo};
     use tokio::io::AsyncWriteExt;
 
     use super::{
@@ -424,7 +425,7 @@ mod tests {
         let (client_channel, agent_channel) = Channel::duplex();
         tokio::spawn(async move {
             let builder = Agent
-                .builder()
+                .v1()
                 .name("fake-acp-agent")
                 .on_receive_request(
                     async move |request: InitializeRequest, responder, _cx| {

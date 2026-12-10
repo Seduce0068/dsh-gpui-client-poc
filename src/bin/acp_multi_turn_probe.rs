@@ -18,11 +18,11 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use agent_client_protocol::schema::{
-    ContentBlock, InitializeRequest, NewSessionRequest, PromptRequest, ProtocolVersion, SessionId,
-    TextContent,
+use agent_client_protocol::schema::ProtocolVersion;
+use agent_client_protocol::v1::schema::{
+    ContentBlock, InitializeRequest, NewSessionRequest, PromptRequest, SessionId, TextContent,
 };
-use agent_client_protocol::{Agent, ByteStreams, Client, ConnectTo, ConnectionTo};
+use agent_client_protocol::{Agent, ByteStreams, Client, ConnectTo, v1::ConnectionTo};
 use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 
 #[path = "../acp_launch.rs"]
@@ -70,7 +70,7 @@ async fn multi_turn_over_with_correlation(
     correlation: DshCorrelation,
 ) -> Result<(SessionId, Vec<String>), String> {
     Client
-        .builder()
+        .v1()
         .name("cordis-acp-multi-turn-probe")
         .connect_with(
             transport,
@@ -218,7 +218,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use agent_client_protocol::schema::{
+    use agent_client_protocol::v1::schema::{
         ContentBlock, InitializeRequest, InitializeResponse, NewSessionRequest, NewSessionResponse,
         PromptRequest, PromptResponse, SessionId, StopReason,
     };
@@ -286,7 +286,7 @@ mod tests {
         let observed_new = Arc::clone(&observed);
         tokio::spawn(async move {
             let builder = Agent
-                .builder()
+                .v1()
                 .name("offline-fake-agent")
                 .on_receive_request(
                     async move |request: InitializeRequest, responder, _cx| {

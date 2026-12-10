@@ -21,14 +21,13 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use agent_client_protocol::schema::{
-    ContentBlock, InitializeRequest, NewSessionRequest, PromptRequest, ProtocolVersion, SessionId,
+use agent_client_protocol::schema::ProtocolVersion;
+use agent_client_protocol::v1::schema::{
+    ContentBlock, InitializeRequest, NewSessionRequest, PromptRequest, SessionId,
     SessionNotification, SessionUpdate, TextContent,
 };
-use agent_client_protocol::{Agent, ByteStreams, Client, ConnectTo, ConnectionTo};
-use gpui::{
-    App, Context as GpuiContext, Render, SharedString, Window, div, prelude::*, rgb,
-};
+use agent_client_protocol::{Agent, ByteStreams, Client, ConnectTo, v1::ConnectionTo};
+use gpui::{App, Context as GpuiContext, Render, SharedString, Window, div, prelude::*, rgb};
 use tokio::sync::Notify;
 use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 use tokio_util::sync::CancellationToken;
@@ -120,10 +119,10 @@ impl StreamBuffer {
 /// `AgentMessageChunk(Text)` deliberately keeps the legacy behaviour: the bare
 /// text is returned and concatenated without a separator, so the agent's answer
 /// is unchanged. Every other variant gets a leading/trailing newline so its
-/// marker cannot be spliced into the middle of a word. Unknown variants (for
-/// example `usage_update`, gated behind the `unstable_session_usage` feature of
-/// `agent-client-protocol` and therefore undecodable in this build) get an
-/// explicit ignore reason instead of being silently dropped.
+/// marker cannot be spliced into the middle of a word. Variants not handled
+/// explicitly below (for example `usage_update`, which has a typed v1 variant
+/// in agent-client-protocol 5.7.0 but is not rendered here) get an explicit
+/// ignore reason instead of being silently dropped.
 fn render_update_line(update: &SessionUpdate) -> String {
     match update {
         SessionUpdate::AgentMessageChunk(chunk) => match &chunk.content {
@@ -380,7 +379,7 @@ async fn run_acp_turn(
     let handshake_correlation = correlation.clone();
 
     let connect = Client
-        .builder()
+        .v1()
         .name("cordis-acp-stream-ui")
         .on_receive_notification(
             move |notification: SessionNotification, _cx| {
@@ -657,7 +656,7 @@ mod tests {
         assert_eq!(Spawn.message("boom"), "spawn error: boom");
         assert_eq!(NoStdio.message(""), "no stdio");
     }
-    use agent_client_protocol::schema::{
+    use agent_client_protocol::v1::schema::{
         ConfigOptionUpdate, ContentChunk, TextContent, ToolCall, ToolCallStatus, ToolCallUpdate,
         ToolCallUpdateFields,
     };
@@ -749,11 +748,11 @@ mod tests {
         assert!(line.contains("[config_option_update] (none)"), "{line}");
     }
 
-    /// `usage_update` is gated behind `unstable_session_usage` in
-    /// agent-client-protocol 0.11.1 and that feature is not enabled here, so
-    /// there is no typed variant to match. If it ever arrives it goes through
-    /// the wildcard arm; `UserMessageChunk` exercises that same arm using a
-    /// variant that does exist in this build.
+    /// Variants that are not rendered explicitly (such as `usage_update`,
+    /// which has a typed v1 variant in agent-client-protocol 5.7.0 but no
+    /// rendering arm here) go through the wildcard arm.
+    /// `UserMessageChunk` exercises that same arm using a variant that does
+    /// exist in this build.
     #[test]
     fn unknown_update_variant_has_explicit_ignore_reason() {
         let update = SessionUpdate::UserMessageChunk(text_chunk("echo"));
@@ -1230,15 +1229,12 @@ mod tests {
 
         let (client_channel, agent_channel) = Channel::duplex();
         tokio::spawn(async move {
-            let builder = Agent
-                .builder()
-                .name("offline-error-agent")
-                .on_receive_request(
-                    async move |_request: InitializeRequest, responder, _cx| {
-                        responder.respond_with_error(Error::new(-32603, "api_key=sk-leaked-turn"))
-                    },
-                    agent_client_protocol::on_receive_request!(),
-                );
+            let builder = Agent.v1().name("offline-error-agent").on_receive_request(
+                async move |_request: InitializeRequest, responder, _cx| {
+                    responder.respond_with_error(Error::new(-32603, "api_key=sk-leaked-turn"))
+                },
+                agent_client_protocol::on_receive_request!(),
+            );
             let _ = builder.connect_to(agent_channel).await;
         });
 
