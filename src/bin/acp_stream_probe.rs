@@ -13,11 +13,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::Mutex as AsyncMutex;
 
-use agent_client_protocol::schema::{
-    ContentBlock, InitializeRequest, NewSessionRequest, PromptRequest, ProtocolVersion,
-    SessionNotification, SessionUpdate, TextContent,
+use agent_client_protocol::schema::ProtocolVersion;
+use agent_client_protocol::v1::schema::{
+    ContentBlock, InitializeRequest, NewSessionRequest, PromptRequest, SessionNotification,
+    SessionUpdate, TextContent,
 };
-use agent_client_protocol::{Agent, ByteStreams, Client, ConnectTo, ConnectionTo};
+use agent_client_protocol::{Agent, ByteStreams, Client, ConnectTo, v1::ConnectionTo};
 use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 
 #[path = "../acp_launch.rs"]
@@ -65,7 +66,7 @@ async fn stream_prompt_over_with_correlation(
     let capture = Arc::clone(&chunks);
 
     let outcome = Client
-        .builder()
+        .v1()
         .name("cordis-acp-stream-probe")
         .on_receive_notification(
             move |notification: SessionNotification, _cx| {
@@ -185,12 +186,12 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
-    use agent_client_protocol::schema::{
+    use agent_client_protocol::v1::schema::{
         ContentBlock, ContentChunk, InitializeRequest, InitializeResponse, NewSessionRequest,
         NewSessionResponse, PromptRequest, PromptResponse, SessionId, SessionNotification,
         SessionUpdate, StopReason, TextContent,
     };
-    use agent_client_protocol::{Agent, Channel, Client, ConnectionTo};
+    use agent_client_protocol::{Agent, Channel, Client, v1::ConnectionTo};
     use tokio::io::AsyncWriteExt;
 
     use super::{
@@ -257,7 +258,7 @@ mod tests {
         let observed_prompt = Arc::clone(&observed);
         tokio::spawn(async move {
             let builder = Agent
-                .builder()
+                .v1()
                 .name("offline-fake-agent")
                 .on_receive_request(
                     async move |request: InitializeRequest, responder, _cx| {

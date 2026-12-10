@@ -10,11 +10,12 @@
 //!   （cwd）、子プロセスの警告、shutdown 結果。結果を決して stderr に
 //!   隠さない（旧挙動では stdout が空でパイプ処理できなかった）。
 
-use agent_client_protocol::schema::{
-    InitializeRequest, InitializeResponse, NewSessionRequest, NewSessionResponse, ProtocolVersion,
+use agent_client_protocol::schema::ProtocolVersion;
+use agent_client_protocol::v1::schema::{
+    InitializeRequest, InitializeResponse, NewSessionRequest, NewSessionResponse,
     RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
 };
-use agent_client_protocol::{Agent, ByteStreams, Client, ConnectTo, ConnectionTo};
+use agent_client_protocol::{Agent, ByteStreams, Client, ConnectTo, v1::ConnectionTo};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
@@ -78,7 +79,7 @@ async fn initialize_and_open_session(
     transport: impl ConnectTo<Client> + 'static,
 ) -> Result<(InitializeResponse, NewSessionResponse), String> {
     Client
-        .builder()
+        .v1()
         .name("dsh-gpui-probe")
         // DSH only emits `session/request_permission` (agent -> client) for
         // owned sessions whose policy is `ask`. Registering the handler on the
@@ -88,15 +89,15 @@ async fn initialize_and_open_session(
         // implicit approval. `fs/*` and `terminal/*` are intentionally NOT
         // registered (DSH's bridge never emits them).
         //
-        // Feasibility note: in agent-client-protocol 0.11.1
-        // `Builder::on_receive_request` is generic over `Host` and only needs
+        // Feasibility note: in agent-client-protocol 5.7.0 the v1 builder's
+        // `on_receive_request` is generic over `Host` and only needs
         // `Host::Counterpart: HasPeer<Host::Counterpart>`. Here `Host =
         // Client`, so the bound is `Agent: HasPeer<Agent>`, which is implemented
-        // in `role/acp.rs`. `RequestPermissionRequest` implements
-        // `JsonRpcRequest` with response `RequestPermissionResponse`
-        // (`schema/agent_to_client/requests.rs`) and belongs to the
-        // `AgentRequest` enum (client-side inbound requests). Therefore the
-        // handler can be registered here; no API workaround is needed.
+        // in `role/acp.rs`. `RequestPermissionRequest` (in `v1::schema`)
+        // implements `JsonRpcRequest` with response `RequestPermissionResponse`
+        // and belongs to the `AgentRequest` enum (client-side inbound
+        // requests). Therefore the handler can be registered here; no API
+        // workaround is needed.
         .on_receive_request(
             async move |_request: RequestPermissionRequest, responder, _cx| {
                 responder.respond(RequestPermissionResponse::new(
@@ -184,13 +185,14 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use agent_client_protocol::schema::{
+    use agent_client_protocol::schema::ProtocolVersion;
+    use agent_client_protocol::v1::schema::{
         Implementation, InitializeRequest, InitializeResponse, NewSessionRequest,
         NewSessionResponse, PermissionOption, PermissionOptionKind, PromptRequest, PromptResponse,
-        ProtocolVersion, RequestPermissionOutcome, RequestPermissionRequest,
-        RequestPermissionResponse, SessionId, StopReason, ToolCallUpdate, ToolCallUpdateFields,
+        RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse, SessionId,
+        StopReason, ToolCallUpdate, ToolCallUpdateFields,
     };
-    use agent_client_protocol::{Agent, Channel, Client, ConnectionTo};
+    use agent_client_protocol::{Agent, Channel, Client, v1::ConnectionTo};
     use tokio::io::AsyncWriteExt;
 
     use super::{
@@ -262,7 +264,7 @@ mod tests {
         let observed_permission = Arc::clone(&observed);
         tokio::spawn(async move {
             let builder = Agent
-                .builder()
+                .v1()
                 .name(AGENT_NAME)
                 .on_receive_request(
                     async move |request: InitializeRequest, responder, _cx| {
@@ -409,7 +411,7 @@ mod tests {
         // The exact result is irrelevant; what matters is that returning from
         // `connect_with` drops the transport and closes the child's stdin.
         let _ = Client
-            .builder()
+            .v1()
             .name("acp-probe-eof-test")
             .connect_with(transport, |_cx| async { Ok(()) })
             .await;
