@@ -596,14 +596,12 @@ fn main() {
         // Check the result instead of discarding it: a failed window must be
         // reported on stderr with the same binary-name prefix as success.
         let window_task = cx.open_window(Default::default(), move |_window, _cx| panel.clone());
-        cx.spawn(async move |_cx| {
-            match window_task.await {
-                Ok(_window) => eprintln!("acp_stream_ui: {}", window_log_line(true, "")),
-                Err(error) => eprintln!(
-                    "acp_stream_ui: {}",
-                    window_log_line(false, &error.to_string())
-                ),
-            }
+        cx.spawn(async move |_cx| match window_task.await {
+            Ok(_window) => eprintln!("acp_stream_ui: {}", window_log_line(true, "")),
+            Err(error) => eprintln!(
+                "acp_stream_ui: {}",
+                window_log_line(false, &error.to_string())
+            ),
         })
         .detach();
     });

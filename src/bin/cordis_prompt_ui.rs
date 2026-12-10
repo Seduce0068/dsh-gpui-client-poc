@@ -26,9 +26,9 @@ use std::sync::Arc;
 use cordis_rs::Context;
 use cordis_rs::core_services::{LlmProvider, StreamChunk, provide_llm, provide_tools};
 use gpui::{
-    App, Bounds, Context as GpuiContext, ElementInputHandler, EntityInputHandler,
-    FocusHandle, Keystroke, KeystrokeEvent, Pixels, Point, Render, SharedString, UTF16Selection,
-    Window, canvas, div, prelude::*, rgb,
+    App, Bounds, Context as GpuiContext, ElementInputHandler, EntityInputHandler, FocusHandle,
+    Keystroke, KeystrokeEvent, Pixels, Point, Render, SharedString, UTF16Selection, Window, canvas,
+    div, prelude::*, rgb,
 };
 
 /// Single source for the window-creation log line, kept pure so the
@@ -479,14 +479,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             root.clone()
         });
-        cx.spawn(async move |_cx| {
-            match window_task.await {
-                Ok(_window) => eprintln!("cordis_prompt_ui: {}", window_log_line(true, "")),
-                Err(error) => eprintln!(
-                    "cordis_prompt_ui: {}",
-                    window_log_line(false, &error.to_string())
-                ),
-            }
+        cx.spawn(async move |_cx| match window_task.await {
+            Ok(_window) => eprintln!("cordis_prompt_ui: {}", window_log_line(true, "")),
+            Err(error) => eprintln!(
+                "cordis_prompt_ui: {}",
+                window_log_line(false, &error.to_string())
+            ),
         })
         .detach();
     });

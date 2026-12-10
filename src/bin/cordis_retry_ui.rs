@@ -16,9 +16,7 @@ use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
 use cordis_rs::Context;
 use cordis_rs::core_services::{AgentLoop, LlmRequest, RetryPolicy, provide_llm, provide_tools};
-use gpui::{
-    App, Context as GpuiContext, Render, SharedString, Window, div, prelude::*, rgb,
-};
+use gpui::{App, Context as GpuiContext, Render, SharedString, Window, div, prelude::*, rgb};
 
 /// Hard-coded provider error injected by the local stub. Deliberately not an
 /// ACP / JSON-RPC error: no backend is contacted by this demo (see module docs).
@@ -281,14 +279,12 @@ fn main() {
             report: report.clone(),
         });
         let window_task = cx.open_window(Default::default(), move |_window, _cx| panel.clone());
-        cx.spawn(async move |_cx| {
-            match window_task.await {
-                Ok(_window) => eprintln!("cordis_retry_ui: {}", window_log_line(true, "")),
-                Err(error) => eprintln!(
-                    "cordis_retry_ui: {}",
-                    window_log_line(false, &error.to_string())
-                ),
-            }
+        cx.spawn(async move |_cx| match window_task.await {
+            Ok(_window) => eprintln!("cordis_retry_ui: {}", window_log_line(true, "")),
+            Err(error) => eprintln!(
+                "cordis_retry_ui: {}",
+                window_log_line(false, &error.to_string())
+            ),
         })
         .detach();
     });
