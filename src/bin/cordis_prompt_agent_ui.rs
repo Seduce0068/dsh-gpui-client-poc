@@ -18,8 +18,8 @@ use cordis_rs::core_services::{
     provide_llm, provide_sessions, provide_system_prompt, provide_token_meter, provide_tools,
 };
 use gpui::{
-    App, AsyncApp, Context as GpuiContext, KeystrokeEvent, Render, SharedString,
-    Window, div, prelude::*, rgb,
+    App, AsyncApp, Context as GpuiContext, KeystrokeEvent, Render, SharedString, Window, div,
+    prelude::*, rgb,
 };
 
 fn echo_provider() -> LlmProvider {
@@ -311,14 +311,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .detach();
         let window_task = cx.open_window(Default::default(), move |_window, _cx| panel.clone());
-        cx.spawn(async move |_cx| {
-            match window_task.await {
-                Ok(_window) => eprintln!("cordis_prompt_agent_ui: {}", window_log_line(true, "")),
-                Err(error) => eprintln!(
-                    "cordis_prompt_agent_ui: {}",
-                    window_log_line(false, &error.to_string())
-                ),
-            }
+        cx.spawn(async move |_cx| match window_task.await {
+            Ok(_window) => eprintln!("cordis_prompt_agent_ui: {}", window_log_line(true, "")),
+            Err(error) => eprintln!(
+                "cordis_prompt_agent_ui: {}",
+                window_log_line(false, &error.to_string())
+            ),
         })
         .detach();
     });

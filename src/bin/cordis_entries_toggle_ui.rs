@@ -22,9 +22,7 @@ use cordis_rs::plugin_ports::{
     turn_stopping_event,
 };
 use cordis_rs::{Context, Fiber, Lifecycle};
-use gpui::{
-    App, Context as GpuiContext, Render, SharedString, Window, div, prelude::*, rgb,
-};
+use gpui::{App, Context as GpuiContext, Render, SharedString, Window, div, prelude::*, rgb};
 
 /// Single source for the window-creation log line, kept pure so the
 /// success/failure wording is regression-tested.
@@ -859,14 +857,12 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         panel.refresh();
         let panel = cx.new(|_cx| panel);
         let window_task = cx.open_window(Default::default(), move |_window, _cx| panel.clone());
-        cx.spawn(async move |_cx| {
-            match window_task.await {
-                Ok(_window) => eprintln!("cordis_entries_toggle_ui: {}", window_log_line(true, "")),
-                Err(error) => eprintln!(
-                    "cordis_entries_toggle_ui: {}",
-                    window_log_line(false, &error.to_string())
-                ),
-            }
+        cx.spawn(async move |_cx| match window_task.await {
+            Ok(_window) => eprintln!("cordis_entries_toggle_ui: {}", window_log_line(true, "")),
+            Err(error) => eprintln!(
+                "cordis_entries_toggle_ui: {}",
+                window_log_line(false, &error.to_string())
+            ),
         })
         .detach();
     });

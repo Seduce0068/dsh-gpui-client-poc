@@ -10,8 +10,8 @@ use cordis_rs::core_services::{provide_fs, provide_tools};
 use cordis_rs::ports::tool_fs::ToolFs;
 use cordis_rs::{Context, Fiber, Lifecycle};
 use gpui::{
-    App, AsyncApp, Context as GpuiContext, Entity, Render, SharedString, Window, div,
-    prelude::*, rgb,
+    App, AsyncApp, Context as GpuiContext, Entity, Render, SharedString, Window, div, prelude::*,
+    rgb,
 };
 
 /// Stable GPUI element id for the toggle button (existing DOM hook).
@@ -45,17 +45,15 @@ fn window_log_line(opened: bool, detail: &str) -> String {
 /// success/failure messages while making the wording regression-testable.
 fn open_panel_window(panel: Entity<TogglePanel>, cx: &mut App) {
     let window_task = cx.open_window(Default::default(), move |_window, _cx| panel.clone());
-    cx.spawn(async move |_cx| {
-        match window_task.await {
-            Ok(_window) => eprintln!(
-                "cordis_composition_toggle_ui: {}",
-                window_log_line(true, "")
-            ),
-            Err(error) => eprintln!(
-                "cordis_composition_toggle_ui: {}",
-                window_log_line(false, &error.to_string())
-            ),
-        }
+    cx.spawn(async move |_cx| match window_task.await {
+        Ok(_window) => eprintln!(
+            "cordis_composition_toggle_ui: {}",
+            window_log_line(true, "")
+        ),
+        Err(error) => eprintln!(
+            "cordis_composition_toggle_ui: {}",
+            window_log_line(false, &error.to_string())
+        ),
     })
     .detach();
 }

@@ -24,9 +24,7 @@ use cordis_rs::core_services::{
     Answerer, ApprovalDecision, ApprovalRequest, ToolDefinition, ToolError, ToolExecContext,
     ToolOutput, provide_approval, provide_permission_presets, provide_tools,
 };
-use gpui::{
-    App, Context as GpuiContext, Render, SharedString, Window, div, prelude::*, rgb,
-};
+use gpui::{App, Context as GpuiContext, Render, SharedString, Window, div, prelude::*, rgb};
 
 const PRESETS: [&str; 3] = ["read-only", "workspace-write", "danger-full-access"];
 const ANSWER_ENV: &str = "DSH_GPUI_APPROVAL_ANSWER";
@@ -371,14 +369,12 @@ fn main() {
         // Check the result instead of discarding it: a failed window must be
         // reported on stderr with the same binary-name prefix as success.
         let window_task = cx.open_window(Default::default(), move |_window, _cx| panel.clone());
-        cx.spawn(async move |_cx| {
-            match window_task.await {
-                Ok(_window) => eprintln!("cordis_permission_ui: {}", window_log_line(true, "")),
-                Err(error) => eprintln!(
-                    "cordis_permission_ui: {}",
-                    window_log_line(false, &error.to_string())
-                ),
-            }
+        cx.spawn(async move |_cx| match window_task.await {
+            Ok(_window) => eprintln!("cordis_permission_ui: {}", window_log_line(true, "")),
+            Err(error) => eprintln!(
+                "cordis_permission_ui: {}",
+                window_log_line(false, &error.to_string())
+            ),
         })
         .detach();
     });

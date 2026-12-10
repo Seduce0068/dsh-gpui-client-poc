@@ -9,9 +9,7 @@ use std::sync::Arc;
 
 use cordis_rs::plugin_ports::{MountedTodo, RawTodo, SessionEvent, TodoWriteArgs, ToolExecution};
 use cordis_rs::{Context, Error, Result};
-use gpui::{
-    App, Context as GpuiContext, Render, SharedString, Window, div, prelude::*, rgb,
-};
+use gpui::{App, Context as GpuiContext, Render, SharedString, Window, div, prelude::*, rgb};
 
 struct TodoPanel {
     mounted: Arc<MountedTodo>,
@@ -254,11 +252,9 @@ fn main() -> Result<()> {
         let window_task = cx.open_window(Default::default(), move |_window, cx| {
             cx.new(|_cx| TodoPanel::new(mounted.clone()))
         });
-        cx.spawn(async move |_cx| {
-            match window_task.await {
-                Ok(_window) => eprintln!("cordis_todo_ui: GPUI window created"),
-                Err(error) => eprintln!("cordis_todo_ui: failed to create window: {error}"),
-            }
+        cx.spawn(async move |_cx| match window_task.await {
+            Ok(_window) => eprintln!("cordis_todo_ui: GPUI window created"),
+            Err(error) => eprintln!("cordis_todo_ui: failed to create window: {error}"),
         })
         .detach();
     });
