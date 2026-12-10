@@ -12,7 +12,9 @@ use cordis_rs::config::Value;
 use cordis_rs::core_services::{
     provide_commands, provide_fs, provide_llm, provide_skills, provide_subagents, provide_tools,
 };
-use cordis_rs::loader::{Composition, CompositionState, PluginFactory, PluginRegistry, VarTable};
+use cordis_rs::loader::{
+    Composition, CompositionState, Entry, PluginFactory, PluginRegistry, VarTable,
+};
 use cordis_rs::plugin_ports::{
     DEFAULT_API_KEY_ENV, DeepSeekConfig, MessageFeedbackConfig, SkillFsConfig, ToolSubagentConfig,
     mount_feedback_producer, mount_llm_deepseek, mount_message_feedback,
@@ -129,6 +131,72 @@ fn config_i64(config: &Value, key: &str) -> Option<i64> {
 
 fn config_bool(config: &Value, key: &str) -> Option<bool> {
     config.as_object()?.get(key)?.as_bool()
+}
+
+/// Keep diagnostic values readable without exposing the `Value` wrapper. The
+/// fixture only uses scalar strings; the debug fallback also covers future
+/// non-scalar values without making configuration loading fail.
+fn config_value_label(value: &Value) -> String {
+    if let Some(value) = value.as_str() {
+        value.to_owned()
+    } else if let Some(value) = value.as_bool() {
+        value.to_string()
+    } else if let Some(value) = value.as_i64() {
+        value.to_string()
+    } else {
+        format!("{value:?}")
+    }
+}
+
+/// Mirrors the keys consumed by the registered factories. Diagnostics are
+/// deliberately non-fatal: an unsupported fixture setting must be visible,
+/// not prevent the supported entries from mounting.
+fn config_key_is_applied(entry: &Entry, key: &str, value: &Value) -> bool {
+    match entry.plugin.as_str() {
+        "@deepseek-ai/dsh-skill-filesystem" => match key {
+            "roots" | "rank" => true,
+            // This host never injects default roots, so `false` is honoured.
+            "includeDefaultRoots" => value.as_bool() == Some(false),
+            _ => false,
+        },
+        "@deepseek-ai/dsh-llm-deepseek-api-key" => {
+            matches!(key, "apiKeyEnv" | "baseUrl" | "model" | "thinking")
+        }
+        "@deepseek-ai/dsh-session-persistence-jsonl" => key == "root" && value.as_str().is_some(),
+        "@deepseek-ai/dsh-message-feedback" => {
+            matches!(key, "maxNoteBytes" | "max_note_bytes")
+        }
+        "@deepseek-ai/dsh-tool-subagent" => {
+            matches!(
+                key,
+                "provider" | "toolName" | "tool_name" | "maxDepth" | "max_depth"
+            )
+        }
+        // The feedback producer has a fixed event and consumes no config.
+        _ => false,
+    }
+}
+
+fn unapplied_config_lines(composition: &Composition) -> Vec<String> {
+    let mut lines = Vec::new();
+    for entry in &composition.entries {
+        let Some(config) = entry.config.as_object() else {
+            continue;
+        };
+        let unapplied: Vec<String> = config
+            .iter()
+            .filter(|(key, value)| !config_key_is_applied(entry, key, value))
+            .map(|(key, value)| format!("{key}={}", config_value_label(value)))
+            .collect();
+        if !unapplied.is_empty() {
+            lines.push(format!(
+                "(diagnostics) {}: 未適用: {}",
+                entry.id,
+                unapplied.join(" / ")
+            ));
+        }
+    }
+    lines
 }
 
 fn skill_fs_config(config: &Value) -> SkillFsConfig {
@@ -650,6 +718,10 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .with_home_path(&home)
         .with_env_value("DSH_SNAPSHOT_FEEDBACK", "1");
     let composition = Composition::parse_with_vars(yaml, &vars)?;
+    let config_diagnostics = unapplied_config_lines(&composition);
+    for line in &config_diagnostics {
+        eprintln!("cordis_entries_toggle_ui: {line}");
+    }
 
     // Fail-closed credential gate: no key from CLI/env means the binary exits
     // here, rather than mounting the LLM port with a fabricated demo secret.
@@ -752,10 +824,11 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     for (id, error) in &failed {
         eprintln!("cordis_entries_toggle_ui: mount failed for {id}: {error}");
     }
-    let failed_view: Vec<SharedString> = failed_lines(&failed)
+    let mut failed_view: Vec<SharedString> = failed_lines(&failed)
         .into_iter()
         .map(SharedString::from)
         .collect();
+    failed_view.extend(config_diagnostics.into_iter().map(SharedString::from));
 
     // Give every composition row a slot; disabled rows stay unloaded but can
     // still be toggled back on, so no entry vanishes from the window.
@@ -948,6 +1021,31 @@ mod tests {
             .with_env_value("DSH_SNAPSHOT_FEEDBACK", feedback_flag);
         Composition::parse_with_vars(include_str!("../../fixtures/text-turn.cordis.yml"), &vars)
             .unwrap()
+    }
+
+    #[test]
+    fn fixture_unapplied_config_warnings_are_non_fatal_and_precise() {
+        let composition = parsed_composition("1");
+        let entry_count = composition.entries.len();
+
+        let diagnostics = unapplied_config_lines(&composition);
+
+        assert_eq!(
+            diagnostics,
+            vec![
+                "(diagnostics) llm-deepseek: 未適用: reasoningEffort=max".to_string(),
+                "(diagnostics) session-persistence-jsonl: 未適用: compression=zstd".to_string(),
+            ]
+        );
+        assert!(
+            !diagnostics.iter().any(|line| line.contains("root=")),
+            "the evaluated session root is applied and must not be warned"
+        );
+        assert_eq!(
+            composition.entries.len(),
+            entry_count,
+            "diagnostics must not remove or disable fixture entries"
+        );
     }
 
     #[test]
