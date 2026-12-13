@@ -134,7 +134,7 @@ fn open_panel_window(panel: Entity<TitlePanel>, cx: &mut App) {
 fn start_build(panel: Entity<TitlePanel>, cx: &mut App) {
     cx.spawn(async move |app: &mut AsyncApp| {
         let result = build_rows().await;
-        let _ = panel.update(app, |panel, _cx| panel.apply_build_result(result));
+        panel.update(app, |panel, _cx| panel.apply_build_result(result));
     })
     .detach();
 }

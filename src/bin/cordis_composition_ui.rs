@@ -244,10 +244,10 @@ fn message_feedback_config(config: &Value) -> MessageFeedbackConfig {
         // A negative or out-of-range value is a config typo; keep the default
         // instead of clamping to zero, which MessageFeedback rejects
         // (swarm review round 283).
-        if let Ok(bytes) = usize::try_from(bytes) {
-            if bytes > 0 {
-                parsed.max_note_bytes = bytes;
-            }
+        if let Ok(bytes) = usize::try_from(bytes)
+            && bytes > 0
+        {
+            parsed.max_note_bytes = bytes;
         }
     }
     parsed
@@ -263,10 +263,9 @@ fn tool_subagent_config(config: &Value) -> ToolSubagentConfig {
         parsed.tool_name = value.to_string();
     }
     if let Some(depth) = config_i64(config, "maxDepth").or_else(|| config_i64(config, "max_depth"))
+        && let Ok(depth) = usize::try_from(depth)
     {
-        if let Ok(depth) = usize::try_from(depth) {
-            parsed.max_depth = depth;
-        }
+        parsed.max_depth = depth;
     }
     parsed
 }
