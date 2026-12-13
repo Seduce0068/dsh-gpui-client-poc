@@ -273,7 +273,7 @@ mod tests {
                 .on_receive_request(
                     async move |request: InitializeRequest, responder, _cx| {
                         let version = request.protocol_version;
-                        *observed_init.protocol_version.lock().unwrap() = Some(version.clone());
+                        *observed_init.protocol_version.lock().unwrap() = Some(version);
                         responder.respond(
                             InitializeResponse::new(version)
                                 .agent_info(Implementation::new(AGENT_NAME, "0.0.0")),

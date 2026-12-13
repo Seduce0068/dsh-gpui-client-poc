@@ -214,29 +214,28 @@ pub(crate) fn redact_secrets(line: &str) -> String {
             && tokens
                 .peek()
                 .is_some_and(|next| *next == "=" || *next == ":")
+            && let Some(separator) = tokens.next()
         {
-            if let Some(separator) = tokens.next() {
-                let value_token = tokens.next();
-                // `authorization = Bearer <jwt>`: consume the JWT as well,
-                // otherwise only the marker would be masked and the raw
-                // credential would reach the output.
-                let value_is_bearer = value_token.is_some_and(|value| {
-                    value
-                        .trim_matches(|c: char| REDACTION_WRAPPERS.contains(&c))
-                        .eq_ignore_ascii_case("bearer")
-                });
-                if value_is_bearer {
-                    let _ = tokens.next();
-                }
-                let has_value = value_token.is_some();
-                out.push_str(token);
-                out.push(' ');
-                out.push_str(separator);
-                if has_value {
-                    out.push_str(" [REDACTED]");
-                }
-                continue;
+            let value_token = tokens.next();
+            // `authorization = Bearer <jwt>`: consume the JWT as well,
+            // otherwise only the marker would be masked and the raw
+            // credential would reach the output.
+            let value_is_bearer = value_token.is_some_and(|value| {
+                value
+                    .trim_matches(|c: char| REDACTION_WRAPPERS.contains(&c))
+                    .eq_ignore_ascii_case("bearer")
+            });
+            if value_is_bearer {
+                let _ = tokens.next();
             }
+            let has_value = value_token.is_some();
+            out.push_str(token);
+            out.push(' ');
+            out.push_str(separator);
+            if has_value {
+                out.push_str(" [REDACTED]");
+            }
+            continue;
         }
         // Bare provider keys and AWS access key ids; wrappers around a value
         // must not hide it (`"sk-…"`, `['sk-…']`).

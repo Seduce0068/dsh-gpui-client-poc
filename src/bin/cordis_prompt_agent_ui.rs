@@ -293,7 +293,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let result = std::sync::Arc::clone(&agent);
                         app.spawn(async move |app: &mut AsyncApp| {
                             let run = result.run(prompt).await;
-                            let _ = panel.update(app, |panel, _cx| match run {
+                            panel.update(app, |panel, _cx| match run {
                                 Ok(run) => panel.finish(run.final_text),
                                 Err(error) => panel.fail(error.to_string()),
                             });

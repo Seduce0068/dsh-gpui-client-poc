@@ -245,10 +245,10 @@ fn message_feedback_config(config: &Value) -> MessageFeedbackConfig {
         // A negative or out-of-range value is a config typo; keep the default
         // instead of clamping to zero, which MessageFeedback rejects
         // (same rule as cordis_composition_ui.rs).
-        if let Ok(bytes) = usize::try_from(bytes) {
-            if bytes > 0 {
-                parsed.max_note_bytes = bytes;
-            }
+        if let Ok(bytes) = usize::try_from(bytes)
+            && bytes > 0
+        {
+            parsed.max_note_bytes = bytes;
         }
     }
     parsed
