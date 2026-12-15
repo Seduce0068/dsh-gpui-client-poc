@@ -140,12 +140,23 @@ pub(crate) fn redact_secrets(line: &str) -> String {
         "api-key",
         "apikey",
         "access_token",
+        "access-token",
         "refresh_token",
+        "refresh-token",
         "token",
+        "api_token",
+        "auth_token",
+        "session_token",
+        "id_token",
+        "client_secret",
+        "api_secret",
+        "private_key",
         "secret",
         "password",
         "authorization",
         "credential",
+        "x-api-key",
+        "x-api-token",
     ];
     let mut out = String::with_capacity(line.len());
     let mut tokens = line.split_whitespace().peekable();
@@ -159,6 +170,37 @@ pub(crate) fn redact_secrets(line: &str) -> String {
             let _ = tokens.next();
             out.push_str("[REDACTED]");
             continue;
+        }
+        // URL query strings: mask every secret parameter, not just the
+        // first `key=value` pair. Later parameters follow `?` / `&`
+        // separators, which the single-pair arms below cannot see.
+        let has_inner_query_sep = token.contains('&') || token.find('?').is_some_and(|i| i > 0);
+        if has_inner_query_sep && token.contains('=') {
+            let mut rebuilt = String::with_capacity(token.len());
+            let mut any_masked = false;
+            for chunk in token.split_inclusive(['?', '&']) {
+                let (segment, sep) = match chunk.strip_suffix(['?', '&']) {
+                    Some(s) => (s, &chunk[s.len()..]),
+                    None => (chunk, ""),
+                };
+                match segment.split_once('=') {
+                    Some((k, _v))
+                        if SECRET_KEYS
+                            .iter()
+                            .any(|c| redaction_key(k).eq_ignore_ascii_case(c)) =>
+                    {
+                        rebuilt.push_str(k);
+                        rebuilt.push_str("=[REDACTED]");
+                        any_masked = true;
+                    }
+                    _ => rebuilt.push_str(segment),
+                }
+                rebuilt.push_str(sep);
+            }
+            if any_masked {
+                out.push_str(&rebuilt);
+                continue;
+            }
         }
         let mut masked = false;
         for sep in ['=', ':'] {
@@ -579,6 +621,18 @@ mod tests {
 
     /// Previously contracted shapes stay byte-identical: inline values keep
     /// their separator, and `Bearer` still masks the token after the marker.
+    #[test]
+    fn redaction_masks_later_query_params() {
+        assert_eq!(
+            redact_secrets("GET https://host/path?foo=1&api_key=SECRET&mode=sync done"),
+            "GET https://host/path?foo=1&api_key=[REDACTED]&mode=sync done"
+        );
+        assert_eq!(
+            redact_secrets("client_secret=hunter2"),
+            "client_secret=[REDACTED]"
+        );
+    }
+
     #[test]
     fn redaction_keeps_inline_and_bearer_contracts() {
         assert_eq!(
