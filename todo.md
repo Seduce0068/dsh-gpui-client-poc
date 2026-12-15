@@ -29,6 +29,7 @@ verified:
   定義を実読し両キーが存在することを確認済み（`startup_failure` 回避）。
   根拠 `.github/workflows/ci.yml:20-28`, `rust-toolchain.toml:4-7`,
   `ci-delegation.md:19-27` / DISC-OPS / confirmed。
+  （2026-12-16 追記: gpui 0.3 / ACP 5.9 移行で失効。現行の toolchain は 1.100.1。）
 - [x] `smoke-input-validation` — `RENDER_WAIT_SEC` / `CAPTURE_TIMEOUT_SEC` に
   数値・範囲検証を追加（タイムアウトは正の値のみ）、`STOP_WAIT_SEC=0` を拒否、
   `timeout` に `--kill-after` を付与。実 dsh / ディスプレイ不要の失敗経路確認。
@@ -253,6 +254,7 @@ verified:
   裁定（2026-11-28 親）: 現行契約は `audit: false`（README:76-87 の受容判断、
   `ci.yml:26` と一致）。旧完了行 `audit: true` は当時の履歴として保持し、
   現行契約を明示した。CI 設定の変更なし（方針変更はユーザー判断）。
+  （2026-12-16 追記: その後の移行で現行は `audit: true`。本裁定は履歴として保持し、現行契約は `.github/workflows/ci.yml` を参照。）
 - [x] `upstream-fix-proposals-stale` — 「現行固定版でも未配線」「第2戻り値を捨てている」
   という記述は `src/bin/cordis_agent_ui.rs:93,102-120,126` の配線済み実装と矛盾。
   現状へ更新するか過去スナップショットとして日付・commit を明記。
@@ -501,7 +503,7 @@ verified:
 - DSH r5 検出の新規 P0: `fs-read-errors-abort-before-window`（存在しないパスで Window が開かずエラー非表示、再現容易）、`state-json-corruption-and-silent-save-failure`（破損 JSON で選択が初期化、保存失敗が黙って捨てられ再起動で revert）、`detached-poll-keeps-strong-entity-alive`（strong Entity + detached task + 終了条件なし、`investigation/round-5.md` E-1/E5B-08）。
 - 要相談（エージェント判断しない事項）: 案C継続 vs 案B（gpui-pre + gpui-component）移行、モデル残高補填 or モック検証、`dsh` 本体の ACP 対応方針、配布時 Apache-2.0 NOTICE、gpui 0.3 再判断タイミング。詳細は `investigation/final.md`「ユーザーへの意思決定事項」。
 - 2026-11-28 swarm-unlimited R6（review+discovery 32 エージェント、失敗0）で判断待ちとしてメモ化した候補（TODO 化せず）: `agent-client-protocol` 5.3.0 / `tokio` 1.54.1 更新可否（README の xattr 衝突リスクと `cargo audit` 再評価を伴う）、`fixtures/text-turn.cordis.yml` の `!!js` 式は現行 pin の cordis-rs / UI が host 側で評価済み（`src/bin/cordis_composition_ui.rs:399-403,689-755`、`src/bin/cordis_entries_toggle_ui.rs:939-1013`）。静的値化は仕様変更が必要な場合のみ判断する、DSH 実 `protocolVersion` と approval/request の実 JSON-RPC キャプチャ、背圧／リングバッファ導入とバースト観測、グラフェーム単位 Backspace の Wayland 実機実験、不正 UTF-8 CLI 引数（`args_os` 化）、window `app_id` 明示設定、dsh ハング時の bounded wait、`scripts/smoke-gui.sh` 実実行と証跡取得、Fiber `strong_count` / `register_fiber` 登録残り、`investigation/ux-pool-triage.md` の次フェーズ候補（B-31 / B-39 / B-41 等）。いずれも実実行・仕様変更・優先度判断を伴うためユーザー承認待ち。
-- 2026-11-28 のローカル確認: `betterleaks git` は hit zero（exit 0）。ただしリポジトリに `.pre-commit-config.yaml` は存在せず、CI は `audit: false`（`.github/workflows/ci.yml:26`）。pre-commit 主軸のシークレットゲート追加は設定変更を伴うためユーザー承認待ち。
+- 2026-11-28 のローカル確認: `betterleaks git` は hit zero（exit 0）。ただしリポジトリに `.pre-commit-config.yaml` は存在せず、CI は `audit: false`（`.github/workflows/ci.yml:26`）。pre-commit 主軸のシークレットゲート追加は設定変更を伴うためユーザー承認待ち。（2026-12-16 追記: CI は現行 `audit: true` へ移行済み。本行は当時の記録として保持。）
 - 2026-11-28 23:24 R6 裁定: モデル出力本文（`acp body:` / `chunk:`）の redact は
   「結果は逐語 stdout」契約と矛盾するため却下（DISC-CODE の当該指摘は不採用）。
   `SECRET_KEYS` の別名拡充（`client_secret` 等）は秘密ポリシー判断のためメモ止め。
