@@ -100,7 +100,7 @@ EXIT_CODE = 0
 
 --- STDOUT ---
 INIT OK: agent_info=Some(Implementation { name: "deepseek-harness-acp", title: None, version: "0.0.1", meta: None })
-SESSION OK: id=SessionId("f8a1f1c6-283f-427b-8e96-e2fcdc74249c")
+SESSION OK: id=SessionId("00000000-0000-0000-0000-000000000000")
 
 --- STDERR ---
 cwd = <workspace>
