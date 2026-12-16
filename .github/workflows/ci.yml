@@ -19,7 +19,7 @@ jobs:
   gates:
     uses: Seduce0068/workflows/.github/workflows/rust-gates.yml@v1
     with:
-      rust_toolchain: "1.88.0"
+      rust_toolchain: "1.100.1"
       apt_packages: |
         libxcb1-dev
         libxkbcommon-dev
