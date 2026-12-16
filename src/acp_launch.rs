@@ -165,8 +165,8 @@ pub(crate) fn redact_secrets(line: &str) -> String {
             out.push(' ');
         }
         let lower = token.to_ascii_lowercase();
-        // `Bearer <token>` / `Authorization: Bearer <token>`.
-        if lower == "bearer" && tokens.peek().is_some() {
+        // `Bearer <token>` / `Basic <base64>` and their `Authorization:` forms.
+        if (lower == "bearer" || lower == "basic") && tokens.peek().is_some() {
             let _ = tokens.next();
             out.push_str("[REDACTED]");
             continue;
@@ -215,27 +215,24 @@ pub(crate) fn redact_secrets(line: &str) -> String {
                     out.push_str("[REDACTED]");
                     // `password:` / `api_key=` / `token:` carry no value in
                     // this token: the next whitespace-separated token is the
-                    // value. Consume it just like the `Bearer` arm does. A
-                    // `Bearer` marker is left to that arm so the existing
-                    // `Authorization: Bearer <token>` output stays unchanged.
-                    if token.ends_with(sep) {
-                        let next_is_bearer = tokens.peek().is_some_and(|next| {
-                            next.trim_matches(|c: char| REDACTION_WRAPPERS.contains(&c))
-                                .eq_ignore_ascii_case("bearer")
-                        });
-                        // `Authorization: Bearer <jwt>` is left to the Bearer
-                        // arm; an inline `api_key=Bearer <jwt>` must consume
-                        // the token after the marker so the JWT never leaks.
-                        let consume = if value.is_empty() {
-                            !next_is_bearer
-                        } else {
-                            value
-                                .trim_matches(|c: char| REDACTION_WRAPPERS.contains(&c))
-                                .eq_ignore_ascii_case("bearer")
-                        };
-                        if consume {
-                            let _ = tokens.next();
-                        }
+                    // value. Consume it just like the scheme arm does. A
+                    // `Bearer`/`Basic` marker in the next token is left to
+                    // that arm so the existing `Authorization: Bearer <token>`
+                    // output stays unchanged. An inline scheme value
+                    // (`api_key=Bearer <jwt>`, `Authorization=Basic <b64>`)
+                    // must consume the following credential token.
+                    let next_is_scheme = tokens.peek().is_some_and(|next| {
+                        let next = next.trim_matches(|c: char| REDACTION_WRAPPERS.contains(&c));
+                        next.eq_ignore_ascii_case("bearer") || next.eq_ignore_ascii_case("basic")
+                    });
+                    let consume = if value.is_empty() {
+                        !next_is_scheme
+                    } else {
+                        let value = value.trim_matches(|c: char| REDACTION_WRAPPERS.contains(&c));
+                        value.eq_ignore_ascii_case("bearer") || value.eq_ignore_ascii_case("basic")
+                    };
+                    if consume {
+                        let _ = tokens.next();
                     }
                     masked = true;
                     break;
@@ -259,15 +256,14 @@ pub(crate) fn redact_secrets(line: &str) -> String {
             && let Some(separator) = tokens.next()
         {
             let value_token = tokens.next();
-            // `authorization = Bearer <jwt>`: consume the JWT as well,
-            // otherwise only the marker would be masked and the raw
-            // credential would reach the output.
-            let value_is_bearer = value_token.is_some_and(|value| {
-                value
-                    .trim_matches(|c: char| REDACTION_WRAPPERS.contains(&c))
-                    .eq_ignore_ascii_case("bearer")
+            // `authorization = Bearer <jwt>` / `authorization = Basic <b64>`:
+            // consume the credential as well, otherwise only the marker
+            // would be masked and the raw credential would reach the output.
+            let value_is_scheme = value_token.is_some_and(|value| {
+                let value = value.trim_matches(|c: char| REDACTION_WRAPPERS.contains(&c));
+                value.eq_ignore_ascii_case("bearer") || value.eq_ignore_ascii_case("basic")
             });
-            if value_is_bearer {
+            if value_is_scheme {
                 let _ = tokens.next();
             }
             let has_value = value_token.is_some();
@@ -659,6 +655,26 @@ mod tests {
             assert!(!masked.contains("sk-leaked-jwt"), "{masked}");
             assert!(masked.contains("[REDACTED]"), "{masked}");
         }
+    }
+
+    #[test]
+    fn redaction_masks_basic_values_in_separate_token_shapes() {
+        assert_eq!(
+            redact_secrets("Authorization: Basic dXNlcjpwYXNz"),
+            "Authorization:[REDACTED] [REDACTED]"
+        );
+        for line in [
+            "authorization = Basic dXNlcjpwYXNz",
+            "Authorization=Basic dXNlcjpwYXNz",
+            "Basic dXNlcjpwYXNz",
+        ] {
+            let masked = redact_secrets(line);
+            assert!(!masked.contains("dXNlcjpwYXNz"), "{masked}");
+            assert!(masked.contains("[REDACTED]"), "{masked}");
+        }
+        // Inline Bearer with a non-`sk-` credential must not leak either.
+        let masked = redact_secrets("api_key=Bearer eyJhbGciOiJIUzI1NiJ9");
+        assert!(!masked.contains("eyJhbGciOiJIUzI1NiJ9"), "{masked}");
     }
 
     #[test]
