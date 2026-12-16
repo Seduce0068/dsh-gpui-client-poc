@@ -66,9 +66,11 @@ for required_cmd in file timeout; do
 	fi
 done
 
+TARGET_DIR="${CARGO_TARGET_DIR:-./target}"
+
 for bin in "${BINS[@]}"; do
-	if [[ ! -x "./target/debug/${bin}" ]]; then
-		echo "FAIL: ./target/debug/${bin} がありません。" >&2
+	if [[ ! -x "${TARGET_DIR}/debug/${bin}" ]]; then
+		echo "FAIL: ${TARGET_DIR}/debug/${bin} がありません。" >&2
 		echo "      先に cargo build --bins を実行してください。" >&2
 		exit 1
 	fi
@@ -120,7 +122,7 @@ for bin in "${BINS[@]}"; do
 	png="${EVIDENCE_DIR}/${bin}.png"
 
 	# ログは失敗時の診断用のみ。成功判定には使わない。
-	"./target/debug/${bin}" >"${log}" 2>&1 &
+	"${TARGET_DIR}/debug/${bin}" >"${log}" 2>&1 &
 	app_pid=$!
 
 	# ウィンドウが描画されるまで待つ。
