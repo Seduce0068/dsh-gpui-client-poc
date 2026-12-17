@@ -134,6 +134,38 @@ pub(crate) fn redaction_key(raw: &str) -> &str {
 ///
 /// A pure function: the redaction policy must be testable without spawning
 /// `dsh` or touching the ambient environment.
+fn redact_url_userinfo(token: &str) -> std::borrow::Cow<'_, str> {
+    let Some(scheme_pos) = token.find("://") else {
+        return std::borrow::Cow::Borrowed(token);
+    };
+    let raw_prefix = &token[..scheme_pos];
+    let scheme_part = raw_prefix
+        .rsplit('=')
+        .next()
+        .unwrap_or(raw_prefix)
+        .trim_start_matches(|c: char| REDACTION_WRAPPERS.contains(&c));
+    if scheme_part.is_empty()
+        || !scheme_part
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+    {
+        return std::borrow::Cow::Borrowed(token);
+    }
+    let after_scheme = scheme_pos + 3;
+    let authority_end = token[after_scheme..]
+        .find(['/', '?', '#'])
+        .map_or(token.len(), |i| after_scheme + i);
+    let Some(at_rel) = token[after_scheme..authority_end].rfind('@') else {
+        return std::borrow::Cow::Borrowed(token);
+    };
+    let at_pos = after_scheme + at_rel;
+    let mut masked = String::with_capacity(token.len());
+    masked.push_str(&token[..after_scheme]);
+    masked.push_str("[REDACTED]");
+    masked.push_str(&token[at_pos..]);
+    std::borrow::Cow::Owned(masked)
+}
+
 pub(crate) fn redact_secrets(line: &str) -> String {
     const SECRET_KEYS: &[&str] = &[
         "api_key",
@@ -164,6 +196,8 @@ pub(crate) fn redact_secrets(line: &str) -> String {
         if !out.is_empty() {
             out.push(' ');
         }
+        let token_owned = redact_url_userinfo(token);
+        let token = token_owned.as_ref();
         let lower = token.to_ascii_lowercase();
         // `Bearer <token>` / `Basic <base64>` and their `Authorization:` forms.
         if (lower == "bearer" || lower == "basic") && tokens.peek().is_some() {
@@ -328,11 +362,29 @@ impl DshCorrelation {
     }
 
     pub(crate) fn set_session_id(&self, id: impl Into<String>) {
-        *self.session_id.lock().unwrap() = Some(id.into());
+        *self
+            .session_id
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(id.into());
     }
 
-    pub(crate) fn record_stderr_line(&self, line: String) {
-        self.stderr_lines.lock().unwrap().push(line);
+    pub(crate) fn record_stderr_line(&self, mut line: String) {
+        if line.len() > MAX_STDERR_LINE_BYTES {
+            let mut end = MAX_STDERR_LINE_BYTES;
+            while !line.is_char_boundary(end) {
+                end = end.saturating_sub(1);
+            }
+            line.truncate(end);
+            line.push_str("...[truncated]");
+        }
+        let mut lines = self
+            .stderr_lines
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if lines.len() >= MAX_STDERR_LINES {
+            lines.remove(0);
+        }
+        lines.push(line);
     }
 
     /// Render captured stderr with the correlation id and secrets masked.
@@ -341,10 +393,13 @@ impl DshCorrelation {
         let session = self
             .session_id
             .lock()
-            .unwrap()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone()
             .unwrap_or_else(|| "-".to_string());
-        let lines = self.stderr_lines.lock().unwrap();
+        let lines = self
+            .stderr_lines
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         lines
             .iter()
             .map(|line| {
@@ -359,7 +414,11 @@ impl DshCorrelation {
     }
 }
 
-/// Drain the `dsh` stderr pipe into `correlation` line by line.
+pub(crate) const MAX_STDERR_LINE_BYTES: usize = 16 * 1024;
+pub(crate) const MAX_STDERR_LINES: usize = 1024;
+
+/// Drain the `dsh` stderr pipe into `correlation` line by line with bounded
+/// per-line buffering so an unbounded single line cannot exhaust memory.
 ///
 /// Generic over `AsyncRead` so the drain can be regression-tested with an
 /// in-memory duplex stream instead of a real subprocess.
@@ -372,9 +431,62 @@ where
 {
     tokio::spawn(async move {
         use tokio::io::AsyncBufReadExt;
-        let mut lines = tokio::io::BufReader::new(stderr).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
+        let mut reader = tokio::io::BufReader::new(stderr);
+        let mut buf = Vec::new();
+        let mut truncated = false;
+        loop {
+            buf.clear();
+            let mut eof = false;
+            loop {
+                let chunk = match reader.fill_buf().await {
+                    Ok([]) => {
+                        eof = true;
+                        break;
+                    }
+                    Ok(c) => c,
+                    Err(_) => return,
+                };
+                if let Some(nl) = chunk.iter().position(|&b| b == b'\n') {
+                    if !truncated {
+                        let take = nl.min(MAX_STDERR_LINE_BYTES.saturating_sub(buf.len()));
+                        buf.extend_from_slice(&chunk[..take]);
+                        if take < nl {
+                            truncated = true;
+                        }
+                    }
+                    reader.consume(nl + 1);
+                    break;
+                }
+                if !truncated {
+                    let take = chunk
+                        .len()
+                        .min(MAX_STDERR_LINE_BYTES.saturating_sub(buf.len()));
+                    buf.extend_from_slice(&chunk[..take]);
+                    if take < chunk.len() {
+                        truncated = true;
+                    }
+                }
+                let consumed = chunk.len();
+                reader.consume(consumed);
+            }
+            if eof && buf.is_empty() && !truncated {
+                break;
+            }
+            if buf.ends_with(
+                b"
+",
+            ) {
+                buf.pop();
+            }
+            let mut line = String::from_utf8_lossy(&buf).into_owned();
+            if truncated {
+                line.push_str("...[truncated]");
+            }
             correlation.record_stderr_line(line);
+            truncated = false;
+            if eof {
+                break;
+            }
         }
     })
 }
@@ -768,5 +880,55 @@ mod tests {
         assert_eq!(resolved, exec);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn redaction_masks_url_userinfo_and_query_secrets() {
+        assert_eq!(
+            redact_secrets("proxy=https://alice:hunter2@proxy.internal:8080/v1?api_key=SECRET"),
+            "proxy=https://[REDACTED]@proxy.internal:8080/v1?api_key=[REDACTED]"
+        );
+        assert_eq!(
+            redact_secrets("GET https://token-only@example.com/resource"),
+            "GET https://[REDACTED]@example.com/resource"
+        );
+        assert_eq!(
+            redact_secrets("GET https://example.com/resource"),
+            "GET https://example.com/resource"
+        );
+    }
+
+    #[tokio::test]
+    async fn stderr_capture_bounds_line_length_and_line_count() {
+        use tokio::io::AsyncWriteExt;
+
+        let corr = super::DshCorrelation::offline();
+        let (mut writer, reader) = tokio::io::duplex(64 * 1024);
+        let handle = super::spawn_stderr_capture(reader, corr.clone());
+
+        let oversized_line = format!("{}\n", "x".repeat(super::MAX_STDERR_LINE_BYTES + 512));
+        writer
+            .write_all(oversized_line.as_bytes())
+            .await
+            .expect("write oversized line");
+        for i in 0..(super::MAX_STDERR_LINES + 10) {
+            writer
+                .write_all(format!("line-{i}\n").as_bytes())
+                .await
+                .expect("write line");
+        }
+        drop(writer);
+        handle.await.expect("stderr capture join");
+
+        let lines = corr.stderr_lines.lock().expect("lock");
+        assert_eq!(lines.len(), super::MAX_STDERR_LINES);
+        assert_eq!(lines.last().map(String::as_str), Some("line-1033"));
+        drop(lines);
+
+        let single = super::DshCorrelation::offline();
+        single.record_stderr_line("a".repeat(super::MAX_STDERR_LINE_BYTES + 100));
+        let recorded = single.stderr_lines.lock().expect("lock");
+        assert!(recorded[0].ends_with("...[truncated]"));
+        assert!(recorded[0].len() <= super::MAX_STDERR_LINE_BYTES + "...[truncated]".len());
     }
 }
