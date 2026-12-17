@@ -458,7 +458,9 @@ where
                     break;
                 }
                 if !truncated {
-                    let take = chunk.len().min(MAX_STDERR_LINE_BYTES.saturating_sub(buf.len()));
+                    let take = chunk
+                        .len()
+                        .min(MAX_STDERR_LINE_BYTES.saturating_sub(buf.len()));
                     buf.extend_from_slice(&chunk[..take]);
                     if take < chunk.len() {
                         truncated = true;
@@ -470,8 +472,10 @@ where
             if eof && buf.is_empty() && !truncated {
                 break;
             }
-            if buf.ends_with(b"
-") {
+            if buf.ends_with(
+                b"
+",
+            ) {
                 buf.pop();
             }
             let mut line = String::from_utf8_lossy(&buf).into_owned();
@@ -903,7 +907,10 @@ mod tests {
         let handle = super::spawn_stderr_capture(reader, corr.clone());
 
         let oversized_line = format!("{}\n", "x".repeat(super::MAX_STDERR_LINE_BYTES + 512));
-        writer.write_all(oversized_line.as_bytes()).await.expect("write oversized line");
+        writer
+            .write_all(oversized_line.as_bytes())
+            .await
+            .expect("write oversized line");
         for i in 0..(super::MAX_STDERR_LINES + 10) {
             writer
                 .write_all(format!("line-{i}\n").as_bytes())
