@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   gates:
-    uses: Seduce0068/workflows/.github/workflows/rust-gates.yml@v1
+    uses: Seduce0068/workflows/.github/workflows/rust-gates.yml@c81d5faf4054afa78817fcbdd85e2e71b3c25ea3 # v1
     with:
       rust_toolchain: "1.100.1"
       apt_packages: |
