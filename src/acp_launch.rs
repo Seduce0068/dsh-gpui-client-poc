@@ -10,6 +10,7 @@
 //! observable stdout/stderr split is unchanged across all six binaries.
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -120,13 +121,13 @@ pub(crate) const REDACTION_WRAPPERS: &[char] =
 
 /// Reduce the left-hand side of a `key=value` / `key:value` token to a bare
 /// key. Wrappers are stripped from both ends first, then the last URL/JSON
-/// separator is dropped, so `?token`, `"api_key"`, `{"api_key"` and
-/// `['access_token']` all match the same key list. Kept pure so URL / JSON /
+/// separator is dropped, so `?token`, `#access_token`, `"api_key"`, `{"api_key"`
+/// and `['access_token']` all match the same key list. Kept pure so URL / JSON /
 /// quoted boundaries are regression-testable without a subprocess.
 pub(crate) fn redaction_key(raw: &str) -> &str {
     let unwrapped = raw.trim_matches(|c: char| REDACTION_WRAPPERS.contains(&c));
     unwrapped
-        .rfind(['?', '&', '(', '[', '{'])
+        .rfind(['?', '&', '#', ';', '(', '[', '{'])
         .map_or(unwrapped, |index| &unwrapped[index + 1..])
 }
 
@@ -140,7 +141,7 @@ fn redact_url_userinfo(token: &str) -> std::borrow::Cow<'_, str> {
     };
     let raw_prefix = &token[..scheme_pos];
     let scheme_part = raw_prefix
-        .rsplit('=')
+        .rsplit(['=', ':'])
         .next()
         .unwrap_or(raw_prefix)
         .trim_start_matches(|c: char| REDACTION_WRAPPERS.contains(&c));
@@ -205,15 +206,17 @@ pub(crate) fn redact_secrets(line: &str) -> String {
             out.push_str("[REDACTED]");
             continue;
         }
-        // URL query strings: mask every secret parameter, not just the
-        // first `key=value` pair. Later parameters follow `?` / `&`
-        // separators, which the single-pair arms below cannot see.
-        let has_inner_query_sep = token.contains('&') || token.find('?').is_some_and(|i| i > 0);
+        // URL query strings, fragments, and matrix/semicolon params: mask every
+        // secret parameter, not just the first `key=value` pair. Later parameters
+        // follow `?`, `&`, `#`, or `;` separators, which the single-pair arms
+        // below cannot see.
+        let has_inner_query_sep =
+            token.contains(['&', ';']) || token.find(['?', '#']).is_some_and(|i| i > 0);
         if has_inner_query_sep && token.contains('=') {
             let mut rebuilt = String::with_capacity(token.len());
             let mut any_masked = false;
-            for chunk in token.split_inclusive(['?', '&']) {
-                let (segment, sep) = match chunk.strip_suffix(['?', '&']) {
+            for chunk in token.split_inclusive(['?', '&', '#', ';']) {
+                let (segment, sep) = match chunk.strip_suffix(['?', '&', '#', ';']) {
                     Some(s) => (s, &chunk[s.len()..]),
                     None => (chunk, ""),
                 };
@@ -312,7 +315,15 @@ pub(crate) fn redact_secrets(line: &str) -> String {
         // Bare provider keys and AWS access key ids; wrappers around a value
         // must not hide it (`"sk-…"`, `['sk-…']`).
         let bare = lower.trim_matches(|c: char| REDACTION_WRAPPERS.contains(&c));
-        if bare.starts_with("sk-") || bare.starts_with("ghp_") || bare.starts_with("gho_") {
+        if bare.starts_with("sk-")
+            || bare.starts_with("nvapi-")
+            || bare.starts_with("ghp_")
+            || bare.starts_with("gho_")
+            || bare.starts_with("ghu_")
+            || bare.starts_with("ghs_")
+            || bare.starts_with("ghr_")
+            || bare.starts_with("github_pat_")
+        {
             out.push_str("[REDACTED]");
             continue;
         }
@@ -336,7 +347,7 @@ pub(crate) fn redact_secrets(line: &str) -> String {
 pub(crate) struct DshCorrelation {
     pub(crate) pid: u32,
     pub(crate) session_id: Arc<Mutex<Option<String>>>,
-    pub(crate) stderr_lines: Arc<Mutex<Vec<String>>>,
+    pub(crate) stderr_lines: Arc<Mutex<VecDeque<String>>>,
     pub(crate) enabled: bool,
 }
 
@@ -345,7 +356,7 @@ impl DshCorrelation {
         Self {
             pid,
             session_id: Arc::new(Mutex::new(None)),
-            stderr_lines: Arc::new(Mutex::new(Vec::new())),
+            stderr_lines: Arc::new(Mutex::new(VecDeque::new())),
             enabled: true,
         }
     }
@@ -356,7 +367,7 @@ impl DshCorrelation {
         Self {
             pid: std::process::id(),
             session_id: Arc::new(Mutex::new(None)),
-            stderr_lines: Arc::new(Mutex::new(Vec::new())),
+            stderr_lines: Arc::new(Mutex::new(VecDeque::new())),
             enabled: false,
         }
     }
@@ -382,9 +393,9 @@ impl DshCorrelation {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if lines.len() >= MAX_STDERR_LINES {
-            lines.remove(0);
+            lines.pop_front();
         }
-        lines.push(line);
+        lines.push_back(line);
     }
 
     /// Render captured stderr with the correlation id and secrets masked.
@@ -472,10 +483,7 @@ where
             if eof && buf.is_empty() && !truncated {
                 break;
             }
-            if buf.ends_with(
-                b"
-",
-            ) {
+            if buf.last() == Some(&b'\r') {
                 buf.pop();
             }
             let mut line = String::from_utf8_lossy(&buf).into_owned();
@@ -790,6 +798,35 @@ mod tests {
     }
 
     #[test]
+    fn redaction_masks_url_fragments_semicolons_colon_urls_and_provider_keys() {
+        assert_eq!(
+            redact_secrets("https://host/cb#access_token=SECRET&state=ok"),
+            "https://host/cb#access_token=[REDACTED]&state=ok"
+        );
+        assert_eq!(
+            redact_secrets("https://host/path?ok=1#token=SECRET"),
+            "https://host/path?ok=1#token=[REDACTED]"
+        );
+        assert_eq!(
+            redact_secrets("https://host/path;session_token=SECRET"),
+            "https://host/path;session_token=[REDACTED]"
+        );
+        assert_eq!(
+            redact_secrets("url:https://alice:hunter2@proxy.internal/v1"),
+            "url:https://[REDACTED]@proxy.internal/v1"
+        );
+        for bare_key in [
+            "nvapi-example-token-value",
+            "github_pat_11ABCDEF0123456789",
+            "ghu_exampleToken123",
+            "ghs_exampleToken123",
+            "ghr_exampleToken123",
+        ] {
+            assert_eq!(redact_secrets(bare_key), "[REDACTED]");
+        }
+    }
+
+    #[test]
     fn scrub_child_env_drops_node_injection_but_keeps_credentials() {
         let mut cmd = tokio::process::Command::new("dsh");
         cmd.env("NODE_OPTIONS", "--require /tmp/payload.js")
@@ -922,7 +959,7 @@ mod tests {
 
         let lines = corr.stderr_lines.lock().expect("lock");
         assert_eq!(lines.len(), super::MAX_STDERR_LINES);
-        assert_eq!(lines.last().map(String::as_str), Some("line-1033"));
+        assert_eq!(lines.back().map(String::as_str), Some("line-1033"));
         drop(lines);
 
         let single = super::DshCorrelation::offline();
@@ -930,5 +967,30 @@ mod tests {
         let recorded = single.stderr_lines.lock().expect("lock");
         assert!(recorded[0].ends_with("...[truncated]"));
         assert!(recorded[0].len() <= super::MAX_STDERR_LINE_BYTES + "...[truncated]".len());
+    }
+
+    #[tokio::test]
+    async fn stderr_capture_strips_crlf_carriage_return() {
+        use tokio::io::AsyncWriteExt;
+
+        let corr = super::DshCorrelation::offline();
+        let (mut writer, reader) = tokio::io::duplex(4096);
+        let handle = super::spawn_stderr_capture(reader, corr.clone());
+
+        writer
+            .write_all(b"first line\r\nsecond line\r\n")
+            .await
+            .expect("write crlf lines");
+        drop(writer);
+        handle.await.expect("stderr capture join");
+
+        let lines: Vec<String> = corr
+            .stderr_lines
+            .lock()
+            .expect("lock")
+            .iter()
+            .cloned()
+            .collect();
+        assert_eq!(lines, vec!["first line", "second line"]);
     }
 }
