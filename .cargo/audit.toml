@@ -1,6 +1,6 @@
 # cargo-audit の許容リスト（baseline）。
 #
-# GPUI 0.2.2 系の推移依存に由来する既知 advisory を、PoC の直接コードで
+# GPUI 系の推移依存に由来する既知 advisory を、PoC の直接コードで
 # 該当 API を使用していないことを確認したうえで受容する。判断の根拠と
 # 再評価条件は README.md の「依存監査（cargo-audit）の受容判断」を参照。
 #

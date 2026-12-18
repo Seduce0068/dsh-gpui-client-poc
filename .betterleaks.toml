@@ -1,0 +1,18 @@
+title = "betterleaks config for dsh-gpui-client-poc"
+
+# Generated build output is skipped before regex matching.
+prefilter = '''
+filter.matchesAny(attributes["path"], [`(^|/)target/`])
+'''
+
+# Known synthetic redaction unit-test fixtures in src/acp_launch.rs.
+filter = '''
+filter.matchesAny(attributes["path"], [`^src/acp_launch\.rs$`]) &&
+filter.containsAny(finding["match"], [
+  `https://alice:hunter2@proxy.internal/v1`,
+  `https://alice:hunter2@proxy.internal:8080/v1`,
+])
+'''
+
+[extend]
+useDefault = true

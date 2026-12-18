@@ -4,7 +4,7 @@
 
 リポジトリ: <https://github.com/Seduce0068/dsh-gpui-client-poc>
 
-GPUI（`gpui = "=0.2.2"`）で DSH 風のチャットクライアント UI を描き、
+GPUI（`gpui = "=0.3.0"`）で DSH 風のチャットクライアント UI を描き、
 ACP（Agent Client Protocol）経由で `dsh --profile acp` に接続する PoC です。
 
 ## バイナリ
@@ -62,16 +62,11 @@ cargo build --release
 ## 依存バージョンの注意
 
 `Cargo.toml` の直接依存のうち、依存衝突を避けるため厳密に固定しているのは
-`gpui = "=0.2.2"`, `tokio = "=1.48.0"`, `tokio-util = "=0.7.16"` と
-`agent-client-protocol = "=0.11.1"` です。`cordis-rs` は Git tag で固定し、
-現行は `v0.426.0` です。
-
-`libc = 0.2.177` と `mio = 1.1.0` は直接依存として宣言していません。
-`cargo tree --offline -i libc` / `-i mio` で確認したところ、両者は gpui / tokio
-などの推移依存であり、`Cargo.lock` で当該バージョンに固定されています。
-直接依存として追加しても lock がある限り解決結果は変わらず、コードから
-未使用の依存が増えるだけなので不要と判断しました（調査レポート §4.4 は
-非公開資料でリポジトリ内には無いため、根拠は manifest と lock に置きます）。
+`gpui = "=0.3.0"`, `gpui_platform = "=0.3.0"`, `libc = "=0.2.189"` です
+（`xattr 0.2.3` が `libc 0.2.190` で削除された `libc::ENOATTR` を要求するため）。
+その他の主要依存は `agent-client-protocol = "5.9"`, `tokio = "1.54"`,
+`tokio-util = "0.7"` で、`cordis-rs` は Git tag `v0.428.0` で固定し、
+解決結果は `Cargo.lock` で管理しています。
 
 ## 依存監査（cargo-audit）の受容判断
 
@@ -79,8 +74,10 @@ CI の `audit` は有効化し、受容した advisory は `.cargo/audit.toml` �
 許容リストで管理しています。`cargo audit` は GPUI 系の推移依存に
 25 件の既知脆弱性（2026-12-04 時点、crate 重複を除く。主に `quick-xml` /
 `quinn-proto` / `h2` 等）と 24 件の警告（unmaintained / unsound / yanked）を
-報告します。これらは `gpui = "=0.2.2"` の推移依存であり、PoC の直接コードでは
-当該 API を使用していません。また `tokio = "=1.48.0"` の RUSTSEC-2026-0386 は
+報告します。これらは GPUI スタックの推移依存であり、PoC の直接コードでは
+当該 API を使用していません（旧 `gpui = "=0.2.2"` / `tokio = "=1.48.0"` 時点の
+ベースラインから引き継いでおり、現行は `gpui = "=0.3.0"` / `tokio = "1.54"`）。
+また当時の `tokio = "=1.48.0"` の RUSTSEC-2026-0386 は
 `AsyncFd::*` の I/O safety 違反ですが、当リポジトリと cordis-rs の双方で
 `AsyncFd` は未使用です。修正版 tokio は mio 1.2 / libc 0.2.183 の連鎖更新を
 要求し、`zed-async-tar` の `xattr = "^0.2"` 制約と衝突してビルドが壊れます。
@@ -192,7 +189,7 @@ DeepSeek 側の残高不足は当時の事実として残りますが、現在�
 
 `cordis_composition_ui` で `fixtures/text-turn.cordis.yml` を読み込み、
 port が存在するエントリのみを fiber として起動し、failed / skipped を一覧表示します。
-cordis-rs 依存は `Cargo.toml` の Git tag で同期済みです（現行は `v0.426.0`）。
+cordis-rs 依存は `Cargo.toml` の Git tag で同期済みです（現行は `v0.428.0`）。
 
 ## 未実装 / 未確認
 
@@ -214,8 +211,9 @@ cordis-rs 依存は `Cargo.toml` の Git tag で同期済みです（現行は `
   （詳細は `investigation/stage-b-nvidia-result.md`）。当時の DeepSeek の
   残高不足は事実として残り、ACP の `initialize` / `session/new` /
   `session/prompt` までは到達済みです。未確認として残るのは、DeepSeek 側の
-  本文取得（残高 0 USD）、他モデル（例: `nvidia/cosmos-reason2-8b`）の
-  互換性、GitHub Actions 上の CI 実行です。
+  本文取得（残高 0 USD）と他モデル（例: `nvidia/cosmos-reason2-8b`）の
+  互換性です（GitHub Actions 上の CI は `.github/workflows/ci.yml` で
+  実行・通過を確認済み）。
 
 ## ライセンス
 
