@@ -20,7 +20,8 @@ use std::time::Duration;
 
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::{
-    ContentBlock, InitializeRequest, NewSessionRequest, PromptRequest, SessionId, TextContent,
+    ContentBlock, InitializeRequest, NewSessionRequest, PromptRequest, RequestPermissionOutcome,
+    RequestPermissionRequest, RequestPermissionResponse, SessionId, TextContent,
 };
 use agent_client_protocol::{Agent, ByteStreams, Client, ConnectTo, v1::ConnectionTo};
 use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
@@ -72,6 +73,14 @@ async fn multi_turn_over_with_correlation(
     Client
         .v1()
         .name("cordis-acp-multi-turn-probe")
+        .on_receive_request(
+            async move |_request: RequestPermissionRequest, responder, _cx| {
+                responder.respond(RequestPermissionResponse::new(
+                    RequestPermissionOutcome::Cancelled,
+                ))
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
         .connect_with(
             transport,
             move |connection: ConnectionTo<Agent>| async move {

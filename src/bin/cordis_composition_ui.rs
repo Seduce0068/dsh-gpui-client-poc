@@ -34,17 +34,30 @@ fn window_log_line(opened: bool, detail: &str) -> String {
 /// Base directory for persistent state, following the XDG state-home
 /// convention: `$XDG_STATE_HOME` when it is absolute, otherwise
 /// `$HOME/.local/state` (temp dir only as a last resort).
-fn xdg_state_home() -> std::path::PathBuf {
-    if let Some(raw) = std::env::var_os("XDG_STATE_HOME") {
-        let candidate = std::path::PathBuf::from(&raw);
+fn xdg_state_home_from(
+    xdg: Option<&std::ffi::OsStr>,
+    home: Option<&std::ffi::OsStr>,
+) -> std::path::PathBuf {
+    if let Some(raw) = xdg {
+        let candidate = std::path::PathBuf::from(raw);
         if !raw.is_empty() && candidate.is_absolute() {
             return candidate;
         }
     }
-    std::env::var_os("HOME")
-        .filter(|home| !home.is_empty())
-        .map(|home| std::path::PathBuf::from(home).join(".local/state"))
-        .unwrap_or_else(std::env::temp_dir)
+    if let Some(raw) = home {
+        let candidate = std::path::PathBuf::from(raw);
+        if !raw.is_empty() && candidate.is_absolute() {
+            return candidate.join(".local/state");
+        }
+    }
+    std::env::temp_dir()
+}
+
+fn xdg_state_home() -> std::path::PathBuf {
+    xdg_state_home_from(
+        std::env::var_os("XDG_STATE_HOME").as_deref(),
+        std::env::var_os("HOME").as_deref(),
+    )
 }
 
 /// The two state locations used by one run.
@@ -100,12 +113,57 @@ fn state_dirs_for(base: &std::path::Path, app: &str, user: &str, pid: u32) -> St
     }
 }
 
-/// Resolve and create both directories under `base`. `create_dir_all` is
-/// idempotent and non-destructive: a run never erases an earlier run's state.
+fn ensure_private_dir(path: &std::path::Path) -> std::io::Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!(
+                        "refusing to use symlink state directory: {}",
+                        path.display()
+                    ),
+                ));
+            }
+            if !meta.is_dir() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    format!("state path is not a directory: {}", path.display()),
+                ));
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                std::fs::DirBuilder::new()
+                    .recursive(true)
+                    .mode(0o700)
+                    .create(path)?;
+            }
+            #[cfg(not(unix))]
+            {
+                std::fs::create_dir_all(path)?;
+            }
+        }
+        Err(error) => return Err(error),
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+/// Resolve and create both directories under `base`. `ensure_private_dir` is
+/// idempotent, non-destructive, rejects symlinks, and restricts permissions.
 fn prepare_state_dir_at(base: &std::path::Path, app: &str) -> Result<StateDirs, std::io::Error> {
     let dirs = state_dirs_for(base, app, &stable_user(), std::process::id());
-    std::fs::create_dir_all(&dirs.stable)?;
-    std::fs::create_dir_all(&dirs.process)?;
+    let root = base.join(app);
+    ensure_private_dir(&root)?;
+    ensure_private_dir(&dirs.stable)?;
+    ensure_private_dir(&dirs.process)?;
     Ok(dirs)
 }
 
@@ -306,10 +364,26 @@ impl CredentialSource {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct ResolvedCredential {
     key: String,
     source: CredentialSource,
+}
+
+impl fmt::Debug for ResolvedCredential {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ResolvedCredential")
+            .field("key", &"[REDACTED]")
+            .field("source", &self.source)
+            .finish()
+    }
+}
+
+fn redact_flag_arg(arg: &str) -> String {
+    match arg.split_once('=') {
+        Some((flag, _)) => format!("{flag}=[REDACTED]"),
+        None => arg.to_owned(),
+    }
 }
 
 /// Every variant is fatal at startup: no placeholder key may ever replace a
@@ -361,21 +435,21 @@ where
                 value.to_owned()
             } else {
                 if !tail.is_empty() {
-                    return Err(CredentialSetupError::MalformedFlag(arg));
+                    return Err(CredentialSetupError::MalformedFlag(redact_flag_arg(&arg)));
                 }
                 iter.next()
-                    .ok_or_else(|| CredentialSetupError::MalformedFlag(arg.clone()))?
+                    .ok_or_else(|| CredentialSetupError::MalformedFlag(redact_flag_arg(&arg)))?
             };
             // A value that looks like another flag is a typo; a blank value is
             // classified later as `Empty` so the message names the source.
             if value.starts_with('-') {
-                return Err(CredentialSetupError::MalformedFlag(arg));
+                return Err(CredentialSetupError::MalformedFlag(redact_flag_arg(&arg)));
             }
             if from_cli.replace(value).is_some() {
                 return Err(CredentialSetupError::DuplicateFlag);
             }
         } else {
-            return Err(CredentialSetupError::UnknownFlag(arg));
+            return Err(CredentialSetupError::UnknownFlag(redact_flag_arg(&arg)));
         }
     }
 
@@ -1007,5 +1081,75 @@ mod tests {
         assert_eq!(lines[0], "  (failed) plugin-a: mount: boom");
         assert_eq!(lines[1], "  (failed) plugin-b: validation: bad");
         assert!(failed_lines(&[]).is_empty());
+    }
+
+    #[test]
+    fn resolved_credential_debug_and_flag_errors_redact_secrets() {
+        let resolved = resolve_credential(
+            cli_args(&["--api-key", "sk-super-secret"]),
+            |_| None,
+            "DEEPSEEK_API_KEY",
+        )
+        .unwrap();
+        let debug = format!("{resolved:?}");
+        assert!(
+            !debug.contains("sk-super-secret"),
+            "leaked in Debug: {debug}"
+        );
+        assert!(debug.contains("[REDACTED]"));
+
+        let malformed = resolve_credential(
+            cli_args(&["--api-key=-sk-secret-dash"]),
+            |_| None,
+            "DEEPSEEK_API_KEY",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(!malformed.contains("sk-secret-dash"), "leaked: {malformed}");
+        assert!(malformed.contains("--api-key=[REDACTED]"));
+
+        let unknown = resolve_credential(
+            cli_args(&["--api-ke=sk-secret-typo"]),
+            |_| None,
+            "DEEPSEEK_API_KEY",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(!unknown.contains("sk-secret-typo"), "leaked: {unknown}");
+        assert!(unknown.contains("--api-ke=[REDACTED]"));
+    }
+
+    #[test]
+    fn xdg_state_home_rejects_relative_home() {
+        let resolved = xdg_state_home_from(None, Some(std::ffi::OsStr::new("relative/home")));
+        assert_eq!(resolved, std::env::temp_dir());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn prepare_state_dir_rejects_symlink_and_sets_0700() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let base =
+            std::env::temp_dir().join(format!("dsh-gpui-comp-symlink-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let target = base.join("target");
+        std::fs::create_dir_all(&target).unwrap();
+        let app_root = base.join("cordis-composition-ui");
+        symlink(&target, &app_root).unwrap();
+
+        let err = prepare_state_dir_at(&base, "cordis-composition-ui").unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+
+        std::fs::remove_file(&app_root).unwrap();
+        let dirs = prepare_state_dir_at(&base, "cordis-composition-ui").unwrap();
+        let mode = std::fs::metadata(&dirs.stable)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o700);
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

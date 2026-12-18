@@ -31,8 +31,9 @@ use std::sync::{Arc, Mutex};
 
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::{
-    ContentBlock, InitializeRequest, NewSessionRequest, PromptRequest, SessionNotification,
-    SessionUpdate, TextContent,
+    ContentBlock, InitializeRequest, NewSessionRequest, PromptRequest, RequestPermissionOutcome,
+    RequestPermissionRequest, RequestPermissionResponse, SessionNotification, SessionUpdate,
+    TextContent,
 };
 use agent_client_protocol::{Agent, ByteStreams, Client, ConnectTo, v1::ConnectionTo};
 use cordis_rs::Context;
@@ -200,6 +201,17 @@ fn report_success(steps: usize, body: &str) {
     emit(ProbeStream::Stdout, &format!("acp body: {body}"));
 }
 
+const MAX_COLLECTED_BYTES: usize = 1024 * 1024;
+
+fn push_bounded_text(buf: &mut String, chunk: &str, max_bytes: usize) {
+    let remaining = max_bytes.saturating_sub(buf.len());
+    if remaining == 0 {
+        return;
+    }
+    let end = chunk.floor_char_boundary(remaining.min(chunk.len()));
+    buf.push_str(&chunk[..end]);
+}
+
 /// Run the ACP handshake and a single prompt over an arbitrary transport,
 /// publishing the negotiated session id to `correlation`.
 ///
@@ -211,13 +223,21 @@ async fn acp_prompt_over_with_correlation(
     transport: impl ConnectTo<Client> + 'static,
     correlation: DshCorrelation,
 ) -> std::result::Result<String, String> {
-    let chunks: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-    let capture = Arc::clone(&chunks);
+    let collected: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
+    let capture = Arc::clone(&collected);
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
 
     Client
         .v1()
         .name("cordis-acp-llm-probe")
+        .on_receive_request(
+            async move |_request: RequestPermissionRequest, responder, _cx| {
+                responder.respond(RequestPermissionResponse::new(
+                    RequestPermissionOutcome::Cancelled,
+                ))
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
         .on_receive_notification(
             move |notification: SessionNotification, _cx| {
                 let capture = Arc::clone(&capture);
@@ -225,7 +245,8 @@ async fn acp_prompt_over_with_correlation(
                     if let SessionUpdate::AgentMessageChunk(chunk) = &notification.update
                         && let ContentBlock::Text(text) = &chunk.content
                     {
-                        capture.lock().unwrap().push(text.text.clone());
+                        let mut guard = capture.lock().unwrap_or_else(|e| e.into_inner());
+                        push_bounded_text(&mut guard, &text.text, MAX_COLLECTED_BYTES);
                     }
                     Ok(())
                 }
@@ -249,7 +270,7 @@ async fn acp_prompt_over_with_correlation(
                 ))
                 .block_task()
                 .await?;
-            let text = chunks.lock().unwrap().join("");
+            let text = collected.lock().unwrap_or_else(|e| e.into_inner()).clone();
             Ok(text)
         })
         .await
@@ -971,6 +992,92 @@ mod tests {
                 OsString::from("--patch"),
                 OsString::from("/repo/fixtures/acp.patch.yml"),
             ]
+        );
+    }
+
+    #[test]
+    fn push_bounded_text_respects_limit_and_utf8_boundaries() {
+        let mut buf = String::new();
+        super::push_bounded_text(&mut buf, "あいう", 5);
+        assert_eq!(buf, "あ");
+        super::push_bounded_text(&mut buf, "abc", 5);
+        assert_eq!(buf, "あab");
+        super::push_bounded_text(&mut buf, "xyz", 5);
+        assert_eq!(buf, "あab");
+    }
+
+    #[tokio::test]
+    async fn permission_request_is_cancelled_fail_closed() {
+        use agent_client_protocol::v1::schema::{
+            PermissionOption, PermissionOptionKind, RequestPermissionOutcome,
+            RequestPermissionRequest, ToolCallUpdate, ToolCallUpdateFields,
+        };
+        use agent_client_protocol::{Agent, Channel, Client, v1::ConnectionTo};
+        use std::sync::{Arc, Mutex};
+        use std::time::Duration;
+        use tokio::sync::Notify;
+
+        let (client_channel, agent_channel) = Channel::duplex();
+        let outcome = Arc::new(Mutex::new(None));
+        let observed = Arc::clone(&outcome);
+        let notify = Arc::new(Notify::new());
+        let notify_agent = Arc::clone(&notify);
+        tokio::spawn(async move {
+            let _ = Agent
+                .v1()
+                .name("fake-perm-agent")
+                .on_receive_request(
+                    async move |request: InitializeRequest, responder, _cx| {
+                        responder.respond(InitializeResponse::new(request.protocol_version))
+                    },
+                    agent_client_protocol::on_receive_request!(),
+                )
+                .on_receive_request(
+                    async move |_request: NewSessionRequest, responder, _cx| {
+                        responder.respond(NewSessionResponse::new(SessionId::from("perm-sess")))
+                    },
+                    agent_client_protocol::on_receive_request!(),
+                )
+                .on_receive_request(
+                    async move |_request: PromptRequest, responder, _cx| {
+                        responder.respond(PromptResponse::new(StopReason::EndTurn))
+                    },
+                    agent_client_protocol::on_receive_request!(),
+                )
+                .connect_with(agent_channel, |cx: ConnectionTo<Client>| async move {
+                    let req = RequestPermissionRequest::new(
+                        SessionId::from("perm-sess"),
+                        ToolCallUpdate::new("c1", ToolCallUpdateFields::new()),
+                        vec![PermissionOption::new(
+                            "allow",
+                            "Allow",
+                            PermissionOptionKind::AllowOnce,
+                        )],
+                    );
+                    let resp = cx.send_request(req).block_task().await;
+                    *observed.lock().unwrap() = Some(resp.map(|r| r.outcome));
+                    notify_agent.notify_waiters();
+                    std::future::pending::<Result<(), agent_client_protocol::Error>>().await
+                })
+                .await;
+        });
+
+        let _ = acp_prompt_over("hi".to_string(), client_channel)
+            .await
+            .expect("prompt succeeds");
+        let notified = notify.notified();
+        tokio::pin!(notified);
+        if outcome.lock().unwrap().is_none() {
+            let _ = tokio::time::timeout(Duration::from_millis(200), notified).await;
+        }
+        let res = outcome
+            .lock()
+            .unwrap()
+            .take()
+            .expect("permission request must be answered");
+        assert_eq!(
+            res.expect("permission reply"),
+            RequestPermissionOutcome::Cancelled
         );
     }
 }
