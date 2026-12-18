@@ -167,30 +167,160 @@ fn redact_url_userinfo(token: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(masked)
 }
 
+const SECRET_KEYS: &[&str] = &[
+    "api_key",
+    "api-key",
+    "apikey",
+    "access_token",
+    "access-token",
+    "refresh_token",
+    "refresh-token",
+    "token",
+    "api_token",
+    "auth_token",
+    "session_token",
+    "id_token",
+    "client_secret",
+    "api_secret",
+    "private_key",
+    "secret",
+    "password",
+    "authorization",
+    "credential",
+    "x-api-key",
+    "x-api-token",
+];
+
+fn is_secret_key(key: &str) -> bool {
+    SECRET_KEYS
+        .iter()
+        .any(|candidate| key.eq_ignore_ascii_case(candidate))
+}
+
+fn is_auth_scheme(raw: &str) -> bool {
+    let bare = raw.trim_matches(|c: char| REDACTION_WRAPPERS.contains(&c));
+    bare.eq_ignore_ascii_case("bearer") || bare.eq_ignore_ascii_case("basic")
+}
+
+fn is_bare_secret(raw: &str) -> bool {
+    let lower = raw.to_ascii_lowercase();
+    let bare = lower.trim_matches(|c: char| REDACTION_WRAPPERS.contains(&c));
+    bare.starts_with("sk-")
+        || bare.starts_with("nvapi-")
+        || bare.starts_with("ghp_")
+        || bare.starts_with("gho_")
+        || bare.starts_with("ghu_")
+        || bare.starts_with("ghs_")
+        || bare.starts_with("ghr_")
+        || bare.starts_with("github_pat_")
+        || (bare.len() == 20 && bare.starts_with("akia"))
+}
+
+fn redact_query_token(token: &str) -> Option<String> {
+    let has_inner_query_sep =
+        token.contains(['&', ';']) || token.find(['?', '#']).is_some_and(|i| i > 0);
+    if !(has_inner_query_sep && token.contains('=')) {
+        return None;
+    }
+    let mut rebuilt = String::with_capacity(token.len());
+    let mut any_masked = false;
+    for chunk in token.split_inclusive(['?', '&', '#', ';']) {
+        let (segment, sep) = match chunk.strip_suffix(['?', '&', '#', ';']) {
+            Some(s) => (s, &chunk[s.len()..]),
+            None => (chunk, ""),
+        };
+        match segment.split_once('=') {
+            Some((k, v)) if is_secret_key(redaction_key(k)) || is_bare_secret(v) => {
+                rebuilt.push_str(k);
+                rebuilt.push_str("=[REDACTED]");
+                any_masked = true;
+            }
+            _ => rebuilt.push_str(segment),
+        }
+        rebuilt.push_str(sep);
+    }
+    any_masked.then_some(rebuilt)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NextTokenAction {
+    None,
+    ConsumeUnlessScheme,
+    ConsumeAlways,
+}
+
+fn redact_structured_token(token: &str) -> Option<(String, NextTokenAction)> {
+    if !token.contains([',', '{', '[']) {
+        return None;
+    }
+    let mut rebuilt = String::with_capacity(token.len());
+    let mut any_masked = false;
+    let mut next_action = NextTokenAction::None;
+    let mut chunks = token.split_inclusive([',', '{', '[']).peekable();
+    while let Some(chunk) = chunks.next() {
+        let is_last = chunks.peek().is_none();
+        let (raw_segment, trailing_sep) = match chunk.strip_suffix([',', '{', '[']) {
+            Some(s) => (s, &chunk[s.len()..]),
+            None => (chunk, ""),
+        };
+        let seg_owned = redact_url_userinfo(raw_segment);
+        if matches!(seg_owned, std::borrow::Cow::Owned(_)) {
+            any_masked = true;
+        }
+        let seg = seg_owned.as_ref();
+
+        let mut seg_masked = false;
+        // Check `:` before `=` so JSON fields whose values contain `=`/`&`
+        // (e.g. `"secret":"a=b&c=d"`) mask the entire value instead of falling
+        // through to query splitting.
+        for sep in [':', '='] {
+            if let Some((raw_key, value)) = seg.split_once(sep) {
+                if sep == '=' && raw_key.contains(['?', '&', '#', ';']) {
+                    continue;
+                }
+                let key = redaction_key(raw_key);
+                if is_secret_key(key) {
+                    rebuilt.push_str(raw_key);
+                    rebuilt.push(sep);
+                    rebuilt.push_str("[REDACTED]");
+                    if is_last && trailing_sep.is_empty() {
+                        if value.is_empty() {
+                            next_action = NextTokenAction::ConsumeUnlessScheme;
+                        } else if is_auth_scheme(value) {
+                            next_action = NextTokenAction::ConsumeAlways;
+                        }
+                    }
+                    any_masked = true;
+                    seg_masked = true;
+                    break;
+                }
+                if is_bare_secret(value) {
+                    rebuilt.push_str(raw_key);
+                    rebuilt.push(sep);
+                    rebuilt.push_str("[REDACTED]");
+                    any_masked = true;
+                    seg_masked = true;
+                    break;
+                }
+            }
+        }
+        if !seg_masked {
+            if let Some(masked_query) = redact_query_token(seg) {
+                rebuilt.push_str(&masked_query);
+                any_masked = true;
+            } else if is_bare_secret(seg) {
+                rebuilt.push_str("[REDACTED]");
+                any_masked = true;
+            } else {
+                rebuilt.push_str(seg);
+            }
+        }
+        rebuilt.push_str(trailing_sep);
+    }
+    any_masked.then_some((rebuilt, next_action))
+}
+
 pub(crate) fn redact_secrets(line: &str) -> String {
-    const SECRET_KEYS: &[&str] = &[
-        "api_key",
-        "api-key",
-        "apikey",
-        "access_token",
-        "access-token",
-        "refresh_token",
-        "refresh-token",
-        "token",
-        "api_token",
-        "auth_token",
-        "session_token",
-        "id_token",
-        "client_secret",
-        "api_secret",
-        "private_key",
-        "secret",
-        "password",
-        "authorization",
-        "credential",
-        "x-api-key",
-        "x-api-token",
-    ];
     let mut out = String::with_capacity(line.len());
     let mut tokens = line.split_whitespace().peekable();
     while let Some(token) = tokens.next() {
@@ -199,54 +329,40 @@ pub(crate) fn redact_secrets(line: &str) -> String {
         }
         let token_owned = redact_url_userinfo(token);
         let token = token_owned.as_ref();
-        let lower = token.to_ascii_lowercase();
-        // `Bearer <token>` / `Basic <base64>` and their `Authorization:` forms.
-        if (lower == "bearer" || lower == "basic") && tokens.peek().is_some() {
+        // `Bearer <token>` / `Basic <base64>` and their quoted/JSON forms.
+        if is_auth_scheme(token) && tokens.peek().is_some() {
             let _ = tokens.next();
             out.push_str("[REDACTED]");
             continue;
         }
-        // URL query strings, fragments, and matrix/semicolon params: mask every
-        // secret parameter, not just the first `key=value` pair. Later parameters
-        // follow `?`, `&`, `#`, or `;` separators, which the single-pair arms
-        // below cannot see.
-        let has_inner_query_sep =
-            token.contains(['&', ';']) || token.find(['?', '#']).is_some_and(|i| i > 0);
-        if has_inner_query_sep && token.contains('=') {
-            let mut rebuilt = String::with_capacity(token.len());
-            let mut any_masked = false;
-            for chunk in token.split_inclusive(['?', '&', '#', ';']) {
-                let (segment, sep) = match chunk.strip_suffix(['?', '&', '#', ';']) {
-                    Some(s) => (s, &chunk[s.len()..]),
-                    None => (chunk, ""),
-                };
-                match segment.split_once('=') {
-                    Some((k, _v))
-                        if SECRET_KEYS
-                            .iter()
-                            .any(|c| redaction_key(k).eq_ignore_ascii_case(c)) =>
-                    {
-                        rebuilt.push_str(k);
-                        rebuilt.push_str("=[REDACTED]");
-                        any_masked = true;
-                    }
-                    _ => rebuilt.push_str(segment),
+        // Compact JSON objects/arrays and comma-delimited key-value lists.
+        if let Some((masked_structured, action)) = redact_structured_token(token) {
+            out.push_str(&masked_structured);
+            match action {
+                NextTokenAction::None => {}
+                NextTokenAction::ConsumeAlways => {
+                    let _ = tokens.next();
                 }
-                rebuilt.push_str(sep);
+                NextTokenAction::ConsumeUnlessScheme => {
+                    let next_is_scheme = tokens.peek().is_some_and(|next| is_auth_scheme(next));
+                    if !next_is_scheme {
+                        let _ = tokens.next();
+                    }
+                }
             }
-            if any_masked {
-                out.push_str(&rebuilt);
-                continue;
-            }
+            continue;
+        }
+        // URL query strings, fragments, and matrix/semicolon params: mask every
+        // secret parameter, not just the first `key=value` pair.
+        if let Some(masked_query) = redact_query_token(token) {
+            out.push_str(&masked_query);
+            continue;
         }
         let mut masked = false;
         for sep in ['=', ':'] {
-            if let Some((key, value)) = token.split_once(sep) {
-                let key = redaction_key(key);
-                if SECRET_KEYS
-                    .iter()
-                    .any(|candidate| key.eq_ignore_ascii_case(candidate))
-                {
+            if let Some((raw_key, value)) = token.split_once(sep) {
+                let key = redaction_key(raw_key);
+                if is_secret_key(key) {
                     out.push_str(key);
                     out.push(sep);
                     out.push_str("[REDACTED]");
@@ -258,19 +374,22 @@ pub(crate) fn redact_secrets(line: &str) -> String {
                     // output stays unchanged. An inline scheme value
                     // (`api_key=Bearer <jwt>`, `Authorization=Basic <b64>`)
                     // must consume the following credential token.
-                    let next_is_scheme = tokens.peek().is_some_and(|next| {
-                        let next = next.trim_matches(|c: char| REDACTION_WRAPPERS.contains(&c));
-                        next.eq_ignore_ascii_case("bearer") || next.eq_ignore_ascii_case("basic")
-                    });
+                    let next_is_scheme = tokens.peek().is_some_and(|next| is_auth_scheme(next));
                     let consume = if value.is_empty() {
                         !next_is_scheme
                     } else {
-                        let value = value.trim_matches(|c: char| REDACTION_WRAPPERS.contains(&c));
-                        value.eq_ignore_ascii_case("bearer") || value.eq_ignore_ascii_case("basic")
+                        is_auth_scheme(value)
                     };
                     if consume {
                         let _ = tokens.next();
                     }
+                    masked = true;
+                    break;
+                }
+                if is_bare_secret(value) {
+                    out.push_str(raw_key);
+                    out.push(sep);
+                    out.push_str("[REDACTED]");
                     masked = true;
                     break;
                 }
@@ -284,9 +403,7 @@ pub(crate) fn redact_secrets(line: &str) -> String {
         // separator and the value token together so the value never reaches
         // the output. Inline `api_key=sk-…` was already handled above.
         let bare_key = redaction_key(token);
-        if SECRET_KEYS
-            .iter()
-            .any(|candidate| bare_key.eq_ignore_ascii_case(candidate))
+        if is_secret_key(bare_key)
             && tokens
                 .peek()
                 .is_some_and(|next| *next == "=" || *next == ":")
@@ -296,10 +413,7 @@ pub(crate) fn redact_secrets(line: &str) -> String {
             // `authorization = Bearer <jwt>` / `authorization = Basic <b64>`:
             // consume the credential as well, otherwise only the marker
             // would be masked and the raw credential would reach the output.
-            let value_is_scheme = value_token.is_some_and(|value| {
-                let value = value.trim_matches(|c: char| REDACTION_WRAPPERS.contains(&c));
-                value.eq_ignore_ascii_case("bearer") || value.eq_ignore_ascii_case("basic")
-            });
+            let value_is_scheme = value_token.is_some_and(is_auth_scheme);
             if value_is_scheme {
                 let _ = tokens.next();
             }
@@ -314,21 +428,7 @@ pub(crate) fn redact_secrets(line: &str) -> String {
         }
         // Bare provider keys and AWS access key ids; wrappers around a value
         // must not hide it (`"sk-…"`, `['sk-…']`).
-        let bare = lower.trim_matches(|c: char| REDACTION_WRAPPERS.contains(&c));
-        if bare.starts_with("sk-")
-            || bare.starts_with("nvapi-")
-            || bare.starts_with("ghp_")
-            || bare.starts_with("gho_")
-            || bare.starts_with("ghu_")
-            || bare.starts_with("ghs_")
-            || bare.starts_with("ghr_")
-            || bare.starts_with("github_pat_")
-        {
-            out.push_str("[REDACTED]");
-            continue;
-        }
-        // `bare` comes from the lowercased token, so compare in lowercase.
-        if bare.len() == 20 && bare.starts_with("akia") {
+        if is_bare_secret(token) {
             out.push_str("[REDACTED]");
             continue;
         }
@@ -992,5 +1092,96 @@ mod tests {
             .cloned()
             .collect();
         assert_eq!(lines, vec!["first line", "second line"]);
+    }
+
+    #[test]
+    fn redaction_masks_compact_and_nested_json_secrets() {
+        let compact = redact_secrets(r#"{"user":"alice","api_key":"secret-val-1","mode":"fast"}"#);
+        assert!(!compact.contains("secret-val-1"), "{compact}");
+        assert!(compact.contains("\"user\":\"alice\""), "{compact}");
+        assert!(compact.contains("\"mode\":\"fast\""), "{compact}");
+        assert!(compact.contains("[REDACTED]"), "{compact}");
+
+        let nested_bearer = redact_secrets(
+            r#"{"headers":{"Authorization":"Bearer eyJhbGciOiJIUzI1NiJ9.payload"}}"#,
+        );
+        assert!(
+            !nested_bearer.contains("eyJhbGciOiJIUzI1NiJ9"),
+            "{nested_bearer}"
+        );
+        assert!(nested_bearer.contains("[REDACTED]"), "{nested_bearer}");
+
+        let spaced_json =
+            redact_secrets(r#"{"user":"alice","api_key": "secret-after-space","ok":true}"#);
+        assert!(!spaced_json.contains("secret-after-space"), "{spaced_json}");
+        assert!(spaced_json.contains("[REDACTED]"), "{spaced_json}");
+
+        let spaced_bearer =
+            redact_secrets(r#"{"user":"alice","Authorization": "Bearer eyJhbGciOiJIUzI1NiJ9"}"#);
+        assert!(
+            !spaced_bearer.contains("eyJhbGciOiJIUzI1NiJ9"),
+            "{spaced_bearer}"
+        );
+        assert!(spaced_bearer.contains("[REDACTED]"), "{spaced_bearer}");
+
+        let pretty_bearer = redact_secrets(r#""Authorization": "Bearer eyJhbGciOiJIUzI1NiJ9""#);
+        assert!(
+            !pretty_bearer.contains("eyJhbGciOiJIUzI1NiJ9"),
+            "{pretty_bearer}"
+        );
+        assert!(pretty_bearer.contains("[REDACTED]"), "{pretty_bearer}");
+
+        let pretty_basic = redact_secrets(r#""Authorization": "Basic dXNlcjpwYXNz""#);
+        assert!(!pretty_basic.contains("dXNlcjpwYXNz"), "{pretty_basic}");
+        assert!(pretty_basic.contains("[REDACTED]"), "{pretty_basic}");
+    }
+
+    #[test]
+    fn redaction_masks_comma_lists_arrays_query_mix_and_value_provider_keys() {
+        let comma_kv = redact_secrets("foo=1,api_key=SECRET123,bar=2");
+        assert_eq!(comma_kv, "foo=1,api_key=[REDACTED],bar=2");
+
+        let json_secret_with_amp = redact_secrets(r#"{"secret":"a=b&c=d","ok":1}"#);
+        assert!(
+            !json_secret_with_amp.contains("a=b"),
+            "{json_secret_with_amp}"
+        );
+        assert!(
+            !json_secret_with_amp.contains("c=d"),
+            "{json_secret_with_amp}"
+        );
+        assert!(
+            json_secret_with_amp.contains("\"ok\":1"),
+            "{json_secret_with_amp}"
+        );
+
+        let json_url_and_pw = redact_secrets(
+            r#"{"url":"https://u1:p1@proxy.example/v1?api_key=SECRET&mode=sync","password":"pw1"}"#,
+        );
+        assert!(!json_url_and_pw.contains("u1:p1"), "{json_url_and_pw}");
+        assert!(!json_url_and_pw.contains("SECRET"), "{json_url_and_pw}");
+        assert!(!json_url_and_pw.contains("pw1"), "{json_url_and_pw}");
+        assert!(json_url_and_pw.contains("mode=sync"), "{json_url_and_pw}");
+
+        let multi_url =
+            redact_secrets(r#"{"a":"https://u1:p1@h1.example/","b":"https://u2:p2@h2.example/"}"#);
+        assert!(!multi_url.contains("u1:p1"), "{multi_url}");
+        assert!(!multi_url.contains("u2:p2"), "{multi_url}");
+
+        let array_bare =
+            redact_secrets(r#"{"items":["ok","sk-example-secret","nvapi-example-secret"]}"#);
+        assert!(!array_bare.contains("sk-example-secret"), "{array_bare}");
+        assert!(!array_bare.contains("nvapi-example-secret"), "{array_bare}");
+        assert!(array_bare.contains("\"ok\""), "{array_bare}");
+
+        let arbitrary_key = redact_secrets(r#"{"x":"sk-example-secret"} foo=nvapi-example-val"#);
+        assert!(
+            !arbitrary_key.contains("sk-example-secret"),
+            "{arbitrary_key}"
+        );
+        assert!(
+            !arbitrary_key.contains("nvapi-example-val"),
+            "{arbitrary_key}"
+        );
     }
 }
