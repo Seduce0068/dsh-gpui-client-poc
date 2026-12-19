@@ -212,10 +212,16 @@ struct StreamPanel {
     buffer: Arc<Mutex<StreamBuffer>>,
 }
 
+fn lock_buffer(buffer: &Mutex<StreamBuffer>) -> std::sync::MutexGuard<'_, StreamBuffer> {
+    buffer
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 impl Render for StreamPanel {
     fn render(&mut self, _window: &mut Window, _cx: &mut GpuiContext<Self>) -> impl IntoElement {
         let (status, text) = {
-            let buffer = self.buffer.lock().expect("stream buffer poisoned");
+            let buffer = lock_buffer(&self.buffer);
             (buffer.status.clone(), buffer.render_transcript())
         };
         div()
@@ -253,10 +259,7 @@ fn record_notification(buffer: &Mutex<StreamBuffer>, notification: &SessionNotif
     if line.is_empty() {
         return;
     }
-    buffer
-        .lock()
-        .expect("stream buffer poisoned")
-        .append_update(&notification.session_id, line);
+    lock_buffer(buffer).append_update(&notification.session_id, line);
 }
 
 /// Wake-up and completion channel shared by the ACP producer thread and the
@@ -352,7 +355,7 @@ impl StartupErrorKind {
         if detail.is_empty() {
             self.prefix().to_string()
         } else {
-            format!("{}: {}", self.prefix(), detail)
+            format!("{}: {}", self.prefix(), redact_secrets(detail))
         }
     }
 }
@@ -453,8 +456,7 @@ fn spawn_acp(
         {
             Ok(runtime) => runtime,
             Err(error) => {
-                buffer.lock().expect("stream buffer poisoned").status =
-                    StartupErrorKind::Runtime.message(&error.to_string());
+                lock_buffer(&buffer).status = StartupErrorKind::Runtime.message(&error.to_string());
                 signal.changed();
                 return;
             }
@@ -465,7 +467,7 @@ fn spawn_acp(
             let (dsh_path, child_path) = match dsh_command_parts() {
                 Ok(parts) => parts,
                 Err(error) => {
-                    buffer.lock().expect("stream buffer poisoned").status =
+                    lock_buffer(&buffer).status =
                         StartupErrorKind::Resolution.message(&error.to_string());
                     signal.changed();
                     return;
@@ -481,7 +483,7 @@ fn spawn_acp(
             let mut child = match cmd.spawn() {
                 Ok(child) => child,
                 Err(error) => {
-                    buffer.lock().expect("stream buffer poisoned").status =
+                    lock_buffer(&buffer).status =
                         StartupErrorKind::Spawn.message(&error.to_string());
                     signal.changed();
                     return;
@@ -515,7 +517,7 @@ fn spawn_acp(
                 }
                 _ => StartupErrorKind::NoStdio.message(""),
             };
-            buffer.lock().expect("stream buffer poisoned").status = status;
+            lock_buffer(&buffer).status = status;
             signal.changed();
 
             // Guaranteed teardown on completion, error, and window-close
@@ -653,6 +655,32 @@ mod tests {
         assert_eq!(NoStdio.prefix(), "no stdio");
         assert_eq!(Spawn.message("boom"), "spawn error: boom");
         assert_eq!(NoStdio.message(""), "no stdio");
+    }
+
+    #[test]
+    fn startup_error_message_redacts_secrets() {
+        let msg = StartupErrorKind::Spawn.message(
+            r#"exec failed: {"api_key":"sk-leaked-startup","url":"https://u1:p1@proxy.example/v1"}"#,
+        );
+        assert!(msg.starts_with("spawn error: "), "{msg}");
+        assert!(!msg.contains("sk-leaked-startup"), "{msg}");
+        assert!(!msg.contains("u1:p1"), "{msg}");
+        assert!(msg.contains("[REDACTED]"), "{msg}");
+    }
+
+    #[test]
+    fn lock_buffer_recovers_after_poison() {
+        let buffer = Arc::new(Mutex::new(StreamBuffer {
+            status: "initial".to_string(),
+            sessions: HashMap::new(),
+        }));
+        let poisoned = buffer.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = poisoned.lock().unwrap();
+            panic!("intentional poison");
+        })
+        .join();
+        assert_eq!(lock_buffer(&buffer).status, "initial");
     }
     use agent_client_protocol::v1::schema::{
         ConfigOptionUpdate, ContentChunk, TextContent, ToolCall, ToolCallStatus, ToolCallUpdate,
