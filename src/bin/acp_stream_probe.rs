@@ -15,8 +15,9 @@ use tokio::sync::Mutex as AsyncMutex;
 
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::{
-    ContentBlock, InitializeRequest, NewSessionRequest, PromptRequest, SessionNotification,
-    SessionUpdate, TextContent,
+    ContentBlock, InitializeRequest, NewSessionRequest, PromptRequest, RequestPermissionOutcome,
+    RequestPermissionRequest, RequestPermissionResponse, SessionNotification, SessionUpdate,
+    TextContent,
 };
 use agent_client_protocol::{Agent, ByteStreams, Client, ConnectTo, v1::ConnectionTo};
 use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
@@ -53,6 +54,25 @@ fn resolve_prompt(args: &[String], env_prompt: Option<&str>) -> String {
     resolve_prompt_with_default(args, env_prompt, DEFAULT_PROMPT)
 }
 
+const MAX_COLLECTED_BYTES: usize = 1024 * 1024;
+
+fn push_bounded_chunk(
+    chunks: &mut Vec<String>,
+    total_bytes: &mut usize,
+    chunk: &str,
+    max_bytes: usize,
+) {
+    let remaining = max_bytes.saturating_sub(*total_bytes);
+    if remaining == 0 {
+        return;
+    }
+    let end = chunk.floor_char_boundary(remaining.min(chunk.len()));
+    if end > 0 || chunk.is_empty() {
+        chunks.push(chunk[..end].to_owned());
+        *total_bytes += end;
+    }
+}
+
 /// Run one prompt over an arbitrary transport, collect the agent message
 /// chunks delivered through `session/update`, and publish the negotiated
 /// session id to `correlation`.
@@ -62,12 +82,21 @@ async fn stream_prompt_over_with_correlation(
     transport: impl ConnectTo<Client> + 'static,
     correlation: DshCorrelation,
 ) -> Result<(Vec<String>, String), String> {
-    let chunks: Arc<AsyncMutex<Vec<String>>> = Arc::new(AsyncMutex::new(Vec::new()));
+    let chunks: Arc<AsyncMutex<(Vec<String>, usize)>> =
+        Arc::new(AsyncMutex::new((Vec::new(), 0usize)));
     let capture = Arc::clone(&chunks);
 
     let outcome = Client
         .v1()
         .name("cordis-acp-stream-probe")
+        .on_receive_request(
+            async move |_request: RequestPermissionRequest, responder, _cx| {
+                responder.respond(RequestPermissionResponse::new(
+                    RequestPermissionOutcome::Cancelled,
+                ))
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
         .on_receive_notification(
             move |notification: SessionNotification, _cx| {
                 let capture = Arc::clone(&capture);
@@ -76,7 +105,9 @@ async fn stream_prompt_over_with_correlation(
                         && let ContentBlock::Text(text) = &chunk.content
                     {
                         emit(ProbeStream::Stdout, &format!("chunk: {}", text.text));
-                        capture.lock().await.push(text.text.clone());
+                        let mut guard = capture.lock().await;
+                        let (list, total) = &mut *guard;
+                        push_bounded_chunk(list, total, &text.text, MAX_COLLECTED_BYTES);
                     }
                     Ok(())
                 }
@@ -108,7 +139,7 @@ async fn stream_prompt_over_with_correlation(
         .await
         .map_err(|error| redact_secrets(&error.to_string()))?;
 
-    let collected = chunks.lock().await.clone();
+    let collected = chunks.lock().await.0.clone();
     Ok((collected, outcome))
 }
 
@@ -677,5 +708,19 @@ mod tests {
                 .iter()
                 .all(|part| part != &PathBuf::from("/tmp") && part != &PathBuf::from("."))
         );
+    }
+
+    #[test]
+    fn push_bounded_chunk_respects_limit_and_utf8_boundaries() {
+        let mut chunks = Vec::new();
+        let mut total = 0;
+        super::push_bounded_chunk(&mut chunks, &mut total, "あいう", 5);
+        assert_eq!(chunks, vec!["あ"]);
+        assert_eq!(total, 3);
+        super::push_bounded_chunk(&mut chunks, &mut total, "abcd", 5);
+        assert_eq!(chunks, vec!["あ", "ab"]);
+        assert_eq!(total, 5);
+        super::push_bounded_chunk(&mut chunks, &mut total, "more", 5);
+        assert_eq!(chunks, vec!["あ", "ab"]);
     }
 }

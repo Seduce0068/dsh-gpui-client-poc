@@ -80,11 +80,10 @@ fn floor_byte_index(text: &str, utf16_offset: usize) -> usize {
 }
 
 /// バイト境界に対応する UTF-16 オフセットを返す。
+/// 非文字境界のバイト位置が渡されてもパニックせず手前の文字境界へ丸める。
 fn utf16_offset(text: &str, byte_index: usize) -> usize {
-    text[..byte_index.min(text.len())]
-        .chars()
-        .map(char::len_utf16)
-        .sum()
+    let boundary = text.floor_char_boundary(byte_index.min(text.len()));
+    text[..boundary].chars().map(char::len_utf16).sum()
 }
 
 /// IME 変換フェーズ。`observe_keystrokes` から見える情報だけで追跡する。
@@ -747,5 +746,17 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.text, "say this");
+    }
+
+    #[test]
+    fn utf16_offset_clamps_non_char_boundary_without_panicking() {
+        let text = "あ😀b";
+        // 'あ' = bytes 0..3 (1 UTF-16 unit), '😀' = bytes 3..7 (2 UTF-16 units)
+        assert_eq!(utf16_offset(text, 1), 0);
+        assert_eq!(utf16_offset(text, 2), 0);
+        assert_eq!(utf16_offset(text, 3), 1);
+        assert_eq!(utf16_offset(text, 5), 1);
+        assert_eq!(utf16_offset(text, 7), 3);
+        assert_eq!(utf16_offset(text, 99), 4);
     }
 }
