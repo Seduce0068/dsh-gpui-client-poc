@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   gates:
-    uses: Seduce0068/workflows/.github/workflows/rust-gates.yml@901d54792c2d542e1dcc4f91bd2afbe4293892a8 # main
+    uses: Seduce0068/workflows/.github/workflows/rust-gates.yml@88e1b25b9f89a88a53844e87c20e527bea98142a # v1
     with:
       rust_toolchain: "1.100.1"
       locked: true
@@ -33,3 +33,9 @@ jobs:
       clippy_args: "-D clippy::undocumented_unsafe_blocks"
       extra_gates: |
         bash -n scripts/smoke-gui.sh
+
+  lint-gates:
+    if: github.event_name == 'pull_request'
+    uses: Seduce0068/workflows/.github/workflows/lint-gates.yml@88e1b25b9f89a88a53844e87c20e527bea98142a # v1
+    with:
+      mode: diff
