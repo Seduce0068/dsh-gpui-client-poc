@@ -218,11 +218,11 @@ verified:
   共有モジュールへ抽出し全プローブで同一契約をテスト。
   根拠 `src/bin/acp_llm_probe.rs:98-168,175-190`, `src/bin/acp_prompt_probe.rs:28-96,325`,
   `src/bin/acp_stream_probe.rs:344` / RV-R1-AR01 / confirmed（大規模変更のため後段で実施）。
-   進捗 2026-11-28: S1（dsh 起動ヘルパー6つ）を `src/acp_launch.rs` へ抽出し6バイナリの
-   重複441行を削除。`cargo fmt --all -- --check` / `cargo check --bins` /
-   `cargo clippy --bins --all-targets -- -D warnings` / `cargo test --bins`
-   （249 passed, 0 failed）すべて exit 0、R4 指摘なし。
-   S2=redaction / DshCorrelation / spawn_stderr_capture も共有へ抽出（flush は各 bin の emit / eprintln 契約を維持しローカル残置）。再び fmt / check / clippy / cargo test --bins（249 passed, 0 failed）すべて exit 0、R4 指摘なし、Betterleaks git/dir hit zero。S3=reap_child と S4=patch 群（resolve_patch_path / dsh_cli_args）も共有化済み（共有モジュールは6 bin 全てに include されるため、未使用バイナリ向けに項目単位の `#[allow(dead_code)]` を付与）。S5=ProbeStream / emit / capture / DshCorrelation::flush / ShutdownOutcome / shutdown_child も共有化済み（旧 eprintln! 3 bin も共有 emit の本番フォールバックで宛先不変、項目単位 dead_code allow）。S6=prompt 群（PROMPT_ENV / MAX_PROMPT_CHARS / sanitize_prompt / resolve_prompt_with_default）も共有化し、各 bin の DEFAULT_PROMPT と 2 引数ラッパーは維持。全段で fmt / check / clippy -D warnings / cargo test --bins（249 passed, 0 failed）exit 0、R4 指摘なし、Betterleaks git/dir hit zero。
+  進捗 2026-11-28: S1（dsh 起動ヘルパー6つ）を `src/acp_launch.rs` へ抽出し6バイナリの
+  重複441行を削除。`cargo fmt --all -- --check` / `cargo check --bins` /
+  `cargo clippy --bins --all-targets -- -D warnings` / `cargo test --bins`
+  （249 passed, 0 failed）すべて exit 0、R4 指摘なし。
+  S2=redaction / DshCorrelation / spawn_stderr_capture も共有へ抽出（flush は各 bin の emit / eprintln 契約を維持しローカル残置）。再び fmt / check / clippy / cargo test --bins（249 passed, 0 failed）すべて exit 0、R4 指摘なし、Betterleaks git/dir hit zero。S3=reap_child と S4=patch 群（resolve_patch_path / dsh_cli_args）も共有化済み（共有モジュールは6 bin 全てに include されるため、未使用バイナリ向けに項目単位の `#[allow(dead_code)]` を付与）。S5=ProbeStream / emit / capture / DshCorrelation::flush / ShutdownOutcome / shutdown_child も共有化済み（旧 eprintln! 3 bin も共有 emit の本番フォールバックで宛先不変、項目単位 dead_code allow）。S6=prompt 群（PROMPT_ENV / MAX_PROMPT_CHARS / sanitize_prompt / resolve_prompt_with_default）も共有化し、各 bin の DEFAULT_PROMPT と 2 引数ラッパーは維持。全段で fmt / check / clippy -D warnings / cargo test --bins（249 passed, 0 failed）exit 0、R4 指摘なし、Betterleaks git/dir hit zero。
 
 ### 優先度: 中（swarm-unlimited 2026-11-28 review+discovery で追加）
 
@@ -396,7 +396,6 @@ verified:
   → 2026-11-18: acp_prompt_probe / acp_stream_probe にも duplex テストを追加（進捗）。
 - [x] `ci-gates-missing` — 共通 workflow に audit: true と undocumented_unsafe_blocks
   を追加（提供側変更不要、YAML 検証済み）。
-
 - [x] `state-stable-id` — 安定 ID（`user-USER`）ディレクトリを併用し、
   pid 変更後も state を読めるようにした（pid scratch は分離維持）。
 - [x] `ime-confirmed-text` — EntityInputHandler で確定漢字を下書きへ挿入し、
@@ -475,10 +474,8 @@ verified:
 - [x] `correct-prior-pool` — fixture 6件・テスト分母 18bin+main=19 へ訂正。
 - [x] `external-research-retry` — tokio 1.54.1 / ACP 5.3.0 を一次情報で確認。
   DSH 側の実プロトコルは未確認として記録（investigation/external-research-retry.md）。
-
 - [x] `stream-prompt-input` — CLI 引数 > 環境変数 > 既定の順で解決し、
   空入力はデフォルトへフォールバック（+5テスト）。
-
 - [x] `host-pipeline-wiring` — ToolPipeline に fail-closed approval を適用し
   AgentLoop へ with_pipeline で配線（+1テスト、DOM/ACP 契約維持）。
 - [x] `upstream-approval-guard` — ローカル fork で修正（cordis-rs 94c277b）済み。
