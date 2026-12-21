@@ -493,7 +493,7 @@ verified:
 
 ## メモ
 
-- グローバルTODO: `~/.config/opencode/todo.md`（複数プロジェクト横断のタスク用）。
+- グローバルTODO: 複数プロジェクト横断のタスクは各環境の管理場所（または別リポジトリのトラッカー）で管理する。
 - 本一覧は `cross-review/cycle-001/final.md` の G1〜G8 から生成。詳細な根拠・却下仮説・未確認項目は同ファイルを参照。
 - レビューは修正を伴わない。ソースコードは未変更（`git status` は `cross-review/` と `investigation/` のみ未追跡）。
 - 却下済み: fixture 7エントリ説、README バイナリ表不一致、`sk-demo` の env 汚染、引数インジェクション、MIT=AGPL 違反 ほか final.md に11件記載。
