@@ -31,6 +31,8 @@ jobs:
       audit: true
       # §15: unsafe は lint でも検知してビルド失敗とする。
       clippy_args: "-D clippy::undocumented_unsafe_blocks"
+      warn_rs_bytes: 45000
+      max_rs_bytes: 49999
       extra_gates: |
         bash -n scripts/smoke-gui.sh
 
