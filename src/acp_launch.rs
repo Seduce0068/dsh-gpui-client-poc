@@ -191,10 +191,43 @@ const SECRET_KEYS: &[&str] = &[
     "x-api-token",
 ];
 
+/// Namespaced credential keys (`DEEPSEEK_API_KEY`, `GITHUB_TOKEN`,
+/// `AWS_SECRET_ACCESS_KEY`) never equal an entry of [`SECRET_KEYS`], so the
+/// tail of the key is compared as well. Suffixes keep ordinary keys such as
+/// `max_tokens`, `tokenizer` or `keyboard` untouched.
+const SECRET_KEY_SUFFIXES: &[&str] = &[
+    "_api_key",
+    "-api-key",
+    "_apikey",
+    "_secret_key",
+    "-secret-key",
+    "_secret",
+    "-secret",
+    "_token",
+    "-token",
+    "_password",
+    "-password",
+    "_passwd",
+    "-passwd",
+    "_credential",
+    "-credential",
+    "_private_key",
+    "-private-key",
+    "_access_key",
+    "-access-key",
+];
+
+/// `PASSWORD` also leads or sits in the middle of a key (`PASSWORD_FILE`,
+/// `db_password_hash`), so these are matched anywhere.
+const SECRET_KEY_INFIXES: &[&str] = &["password", "passwd"];
+
 fn is_secret_key(key: &str) -> bool {
-    SECRET_KEYS
-        .iter()
-        .any(|candidate| key.eq_ignore_ascii_case(candidate))
+    let lower = key.to_ascii_lowercase();
+    SECRET_KEYS.iter().any(|candidate| lower == *candidate)
+        || SECRET_KEY_SUFFIXES
+            .iter()
+            .any(|suffix| lower.ends_with(suffix))
+        || SECRET_KEY_INFIXES.iter().any(|infix| lower.contains(infix))
 }
 
 fn is_auth_scheme(raw: &str) -> bool {
@@ -847,6 +880,59 @@ mod tests {
             redact_secrets("client_secret=hunter2"),
             "client_secret=[REDACTED]"
         );
+    }
+
+    /// Env-var style names are namespaced (`DEEPSEEK_API_KEY`), so exact-key
+    /// matching alone leaked them whenever the value had no known provider
+    /// prefix (`abc123` is not `sk-…`).
+    #[test]
+    fn redaction_masks_namespaced_credential_keys() {
+        assert_eq!(
+            redact_secrets("DEEPSEEK_API_KEY=abc123"),
+            "DEEPSEEK_API_KEY=[REDACTED]"
+        );
+        assert_eq!(
+            redact_secrets("DEEPSEEK_API_KEY = abc123"),
+            "DEEPSEEK_API_KEY = [REDACTED]"
+        );
+        assert_eq!(
+            redact_secrets("OPENAI_API_KEY: abc123"),
+            "OPENAI_API_KEY:[REDACTED]"
+        );
+        assert_eq!(
+            redact_secrets("GET https://host/path?OK=1&DEEPSEEK_API_KEY=abc123"),
+            "GET https://host/path?OK=1&DEEPSEEK_API_KEY=[REDACTED]"
+        );
+        let json = redact_secrets(r#"{"GITHUB_TOKEN":"abc123"}"#);
+        assert!(!json.contains("abc123"), "{json}");
+        assert!(json.contains("[REDACTED]"), "{json}");
+        for (line, secret) in [
+            ("AWS_SECRET_ACCESS_KEY=abc123", "abc123"),
+            ("SLACK_BOT_TOKEN=abc123", "abc123"),
+            ("STRIPE_SECRET_KEY=abc123", "abc123"),
+            ("DB_PASSWORD=hunter2", "hunter2"),
+            ("PASSWORD_FILE=/tmp/pw", "/tmp/pw"),
+        ] {
+            let masked = redact_secrets(line);
+            assert!(!masked.contains(secret), "{line} -> {masked}");
+            assert!(masked.contains("[REDACTED]"), "{line} -> {masked}");
+        }
+    }
+
+    /// The namespaced-key rules stop at credential words: ordinary keys that
+    /// merely contain `key` or `token` as a fragment stay readable.
+    #[test]
+    fn redaction_keeps_non_secret_namespaced_keys() {
+        for line in [
+            "MAX_TOKENS=2048",
+            "context_window=128000",
+            "tokenizer=cl100k_base",
+            "monkey=banana",
+            "public_key=abc123",
+            "model=deepseek-chat",
+        ] {
+            assert_eq!(redact_secrets(line), line);
+        }
     }
 
     #[test]
