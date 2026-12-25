@@ -1,0 +1,11 @@
+title: "cordis-rs × GPUI — ACP live stream"
+prompt: "Summarize recent\tchanges"
+window_log: "failed to create window: display unavailable"
+status: "acp turn failed: balance exhausted"
+session_count: 2
+sessions:
+  - id: "session-a"
+    chunk_count: 2
+  - id: "session-b"
+    chunk_count: 2
+transcript: "\n[session session-a]\nalpha-1 alpha-2\n[session session-b]\nbeta-1 beta-2"

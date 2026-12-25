@@ -1,0 +1,9 @@
+title: "cordis-rs × GPUI — ACP live stream"
+prompt: "Explain this repository in one sentence."
+window_log: "GPUI window created"
+status: "streaming from dsh --profile acp"
+session_count: 1
+sessions:
+  - id: "session-1"
+    chunk_count: 6
+transcript: "\n[thought] checking repository layout\n\n[tool_call id=call-1] read Cargo.toml (status=InProgress)\n\n[tool_call_update id=call-1] status=Completed title=read Cargo.toml\n\n[config_option_update] (none)\nThis crate is a GPUI ACP client PoC."
