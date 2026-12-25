@@ -1,14 +1,50 @@
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::{
     ContentBlock, InitializeRequest, NewSessionRequest, PromptRequest, SessionNotification,
     TextContent,
 };
-use agent_client_protocol::{Agent, ByteStreams, Client, ConnectTo, v1::ConnectionTo};
+use agent_client_protocol::{Agent, ByteStreams, Client, ConnectTo, Error, v1::ConnectionTo};
 use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 use tokio_util::sync::CancellationToken;
+
+/// Timeout for the ACP `initialize` handshake request.
+pub(super) const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(15);
+/// Timeout for the ACP `session/new` handshake request.
+pub(super) const NEW_SESSION_TIMEOUT: Duration = Duration::from_secs(15);
+/// Timeout for the ACP `session/prompt` request.
+pub(super) const PROMPT_TIMEOUT: Duration = Duration::from_secs(300);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct AcpTimeouts {
+    pub(super) initialize: Duration,
+    pub(super) new_session: Duration,
+    pub(super) prompt: Duration,
+}
+
+impl Default for AcpTimeouts {
+    fn default() -> Self {
+        Self {
+            initialize: INITIALIZE_TIMEOUT,
+            new_session: NEW_SESSION_TIMEOUT,
+            prompt: PROMPT_TIMEOUT,
+        }
+    }
+}
+
+async fn await_request_with_timeout<T>(
+    stage: &'static str,
+    timeout: Duration,
+    fut: impl Future<Output = Result<T, Error>>,
+) -> Result<T, Error> {
+    tokio::time::timeout(timeout, fut)
+        .await
+        .map_err(|_| Error::new(-32603, format!("{stage} timed out after {timeout:?}")))?
+}
 
 use super::acp_launch::{
     DshCorrelation, dsh_command_parts, redact_secrets, scrub_child_env, spawn_stderr_capture,
@@ -53,6 +89,7 @@ impl StartupErrorKind {
 /// closed window can never leave an in-flight `connect_with`/`prompt` behind.
 /// Turn errors are masked by `redact_secrets` before they reach `status`, so a
 /// credential echoed in an ACP error cannot leak into the GPUI status label.
+#[cfg(test)]
 pub(super) async fn run_acp_turn(
     transport: impl ConnectTo<Client> + 'static,
     cwd: PathBuf,
@@ -61,6 +98,30 @@ pub(super) async fn run_acp_turn(
     signal: &StreamSignal,
     correlation: &DshCorrelation,
     done: &CancellationToken,
+) -> String {
+    run_acp_turn_with_timeouts(
+        transport,
+        cwd,
+        prompt,
+        buffer,
+        signal,
+        correlation,
+        done,
+        AcpTimeouts::default(),
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn run_acp_turn_with_timeouts(
+    transport: impl ConnectTo<Client> + 'static,
+    cwd: PathBuf,
+    prompt: String,
+    buffer: &Arc<Mutex<StreamBuffer>>,
+    signal: &StreamSignal,
+    correlation: &DshCorrelation,
+    done: &CancellationToken,
+    timeouts: AcpTimeouts,
 ) -> String {
     let notified = buffer.clone();
     let notified_signal = signal.clone();
@@ -84,22 +145,34 @@ pub(super) async fn run_acp_turn(
         .connect_with(
             transport,
             move |connection: ConnectionTo<Agent>| async move {
-                connection
-                    .send_request(InitializeRequest::new(ProtocolVersion::V1))
-                    .block_task()
-                    .await?;
-                let session = connection
-                    .send_request(NewSessionRequest::new(cwd))
-                    .block_task()
-                    .await?;
+                await_request_with_timeout(
+                    "initialize",
+                    timeouts.initialize,
+                    connection
+                        .send_request(InitializeRequest::new(ProtocolVersion::V1))
+                        .block_task(),
+                )
+                .await?;
+                let session = await_request_with_timeout(
+                    "session/new",
+                    timeouts.new_session,
+                    connection
+                        .send_request(NewSessionRequest::new(cwd))
+                        .block_task(),
+                )
+                .await?;
                 handshake_correlation.set_session_id(session.session_id.to_string());
-                let response = connection
-                    .send_request(PromptRequest::new(
-                        session.session_id,
-                        vec![ContentBlock::Text(TextContent::new(prompt))],
-                    ))
-                    .block_task()
-                    .await?;
+                let response = await_request_with_timeout(
+                    "session/prompt",
+                    timeouts.prompt,
+                    connection
+                        .send_request(PromptRequest::new(
+                            session.session_id,
+                            vec![ContentBlock::Text(TextContent::new(prompt))],
+                        ))
+                        .block_task(),
+                )
+                .await?;
                 Ok(format!("{:?}", response.stop_reason))
             },
         );
@@ -116,6 +189,57 @@ pub(super) async fn run_acp_turn(
             }
         }
     }
+}
+
+async fn run_child_acp_turn(
+    mut child: tokio::process::Child,
+    cwd: PathBuf,
+    prompt: String,
+    buffer: &Arc<Mutex<StreamBuffer>>,
+    signal: &StreamSignal,
+    done: &CancellationToken,
+    timeouts: AcpTimeouts,
+) {
+    // Capture stderr before any fallible stdio/ACP work. `child.id()`
+    // is always Some after a successful spawn; the fallback keeps the
+    // correlation total instead of another early-return leak path.
+    let correlation = DshCorrelation::new(child.id().unwrap_or(0));
+    let capture = child
+        .stderr
+        .take()
+        .map(|stderr| spawn_stderr_capture(stderr, correlation.clone()));
+
+    let stdin = child.stdin.take();
+    let stdout = child.stdout.take();
+    let status = match (stdin, stdout) {
+        (Some(stdin), Some(stdout)) => {
+            let transport = ByteStreams::new(stdin.compat_write(), stdout.compat());
+            run_acp_turn_with_timeouts(
+                transport,
+                cwd,
+                prompt,
+                buffer,
+                signal,
+                &correlation,
+                done,
+                timeouts,
+            )
+            .await
+        }
+        _ => StartupErrorKind::NoStdio.message(""),
+    };
+    lock_buffer(buffer).status = status;
+    signal.changed();
+
+    // Guaranteed teardown on completion, error, timeout, and window-close
+    // cancellation alike: kill + reap so no dsh child is left behind,
+    // then join the stderr drain before rendering its lines.
+    let _ = child.kill().await;
+    let _ = child.wait().await;
+    if let Some(capture) = capture {
+        let _ = capture.await;
+    }
+    correlation.flush();
 }
 
 /// Spawn the ACP producer thread.
@@ -165,7 +289,7 @@ pub(super) fn spawn_acp(
                 .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped());
-            let mut child = match cmd.spawn() {
+            let child = match cmd.spawn() {
                 Ok(child) => child,
                 Err(error) => {
                     lock_buffer(&buffer).status =
@@ -175,53 +299,22 @@ pub(super) fn spawn_acp(
                 }
             };
 
-            // Capture stderr before any fallible stdio/ACP work. `child.id()`
-            // is always Some after a successful spawn; the fallback keeps the
-            // correlation total instead of another early-return leak path.
-            let correlation = DshCorrelation::new(child.id().unwrap_or(0));
-            let capture = child
-                .stderr
-                .take()
-                .map(|stderr| spawn_stderr_capture(stderr, correlation.clone()));
-
-            let stdin = child.stdin.take();
-            let stdout = child.stdout.take();
-            let status = match (stdin, stdout) {
-                (Some(stdin), Some(stdout)) => {
-                    let transport = ByteStreams::new(stdin.compat_write(), stdout.compat());
-                    run_acp_turn(
-                        transport,
-                        cwd,
-                        prompt,
-                        &buffer,
-                        &signal,
-                        &correlation,
-                        &done,
-                    )
-                    .await
-                }
-                _ => StartupErrorKind::NoStdio.message(""),
-            };
-            lock_buffer(&buffer).status = status;
-            signal.changed();
-
-            // Guaranteed teardown on completion, error, and window-close
-            // cancellation alike: kill + reap so no dsh child is left behind,
-            // then join the stderr drain before rendering its lines.
-            let _ = child.kill().await;
-            let _ = child.wait().await;
-            if let Some(capture) = capture {
-                let _ = capture.await;
-            }
-            correlation.flush();
+            run_child_acp_turn(
+                child,
+                cwd,
+                prompt,
+                &buffer,
+                &signal,
+                &done,
+                AcpTimeouts::default(),
+            )
+            .await;
         });
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
 
     #[test]
@@ -372,5 +465,221 @@ mod tests {
             .expect("an in-flight turn must end when the window closes")
             .expect("turn task must not panic");
         assert!(status.contains("cancelled"), "{status}");
+    }
+
+    // ---- Per-stage ACP request timeouts -----------------------------------
+
+    #[test]
+    fn default_timeouts_keep_handshake_shorter_than_prompt() {
+        let defaults = AcpTimeouts::default();
+        assert_eq!(defaults.initialize, INITIALIZE_TIMEOUT);
+        assert_eq!(defaults.new_session, NEW_SESSION_TIMEOUT);
+        assert_eq!(defaults.prompt, PROMPT_TIMEOUT);
+        assert!(!defaults.initialize.is_zero());
+        assert!(!defaults.new_session.is_zero());
+        assert!(defaults.initialize < defaults.prompt);
+        assert!(defaults.new_session < defaults.prompt);
+    }
+
+    #[tokio::test]
+    async fn initialize_timeout_ends_turn_with_error() {
+        use agent_client_protocol::Channel;
+
+        let (client_channel, _agent_channel) = Channel::duplex();
+        let buffer = Arc::new(Mutex::new(StreamBuffer::default()));
+        let signal = StreamSignal::default();
+        let correlation = DshCorrelation::offline();
+        let done = signal.done.clone();
+        let timeouts = AcpTimeouts {
+            initialize: Duration::from_millis(50),
+            new_session: Duration::from_secs(5),
+            prompt: Duration::from_secs(5),
+        };
+
+        let status = tokio::time::timeout(
+            Duration::from_secs(2),
+            run_acp_turn_with_timeouts(
+                client_channel,
+                PathBuf::from("/tmp/acp-stream-ui"),
+                "prompt".to_string(),
+                &buffer,
+                &signal,
+                &correlation,
+                &done,
+                timeouts,
+            ),
+        )
+        .await
+        .expect("stalled initialize must time out promptly");
+        assert!(status.starts_with("turn error:"), "{status}");
+        assert!(status.contains("initialize timed out"), "{status}");
+    }
+
+    #[tokio::test]
+    async fn new_session_timeout_ends_turn_with_error() {
+        use agent_client_protocol::Channel;
+        use agent_client_protocol::v1::schema::InitializeResponse;
+
+        let (client_channel, agent_channel) = Channel::duplex();
+        let agent_task = tokio::spawn(async move {
+            let builder = Agent
+                .v1()
+                .name("stall-new-session-agent")
+                .on_receive_request(
+                    async move |request: InitializeRequest, responder, _cx| {
+                        responder.respond(InitializeResponse::new(request.protocol_version))
+                    },
+                    agent_client_protocol::on_receive_request!(),
+                )
+                .on_receive_request(
+                    async move |_request: NewSessionRequest, _responder, _cx| {
+                        std::future::pending::<Result<(), Error>>().await
+                    },
+                    agent_client_protocol::on_receive_request!(),
+                );
+            let _ = builder.connect_to(agent_channel).await;
+        });
+
+        let buffer = Arc::new(Mutex::new(StreamBuffer::default()));
+        let signal = StreamSignal::default();
+        let correlation = DshCorrelation::offline();
+        let done = signal.done.clone();
+        let timeouts = AcpTimeouts {
+            initialize: Duration::from_secs(2),
+            new_session: Duration::from_millis(50),
+            prompt: Duration::from_secs(5),
+        };
+
+        let status = tokio::time::timeout(
+            Duration::from_secs(2),
+            run_acp_turn_with_timeouts(
+                client_channel,
+                PathBuf::from("/tmp/acp-stream-ui"),
+                "prompt".to_string(),
+                &buffer,
+                &signal,
+                &correlation,
+                &done,
+                timeouts,
+            ),
+        )
+        .await
+        .expect("stalled session/new must time out promptly");
+        agent_task.abort();
+        assert!(status.starts_with("turn error:"), "{status}");
+        assert!(status.contains("session/new timed out"), "{status}");
+    }
+
+    #[tokio::test]
+    async fn prompt_timeout_ends_turn_with_error() {
+        use agent_client_protocol::Channel;
+        use agent_client_protocol::v1::schema::{
+            InitializeResponse, NewSessionResponse, SessionId,
+        };
+
+        let (client_channel, agent_channel) = Channel::duplex();
+        let agent_task = tokio::spawn(async move {
+            let builder = Agent
+                .v1()
+                .name("stall-prompt-agent")
+                .on_receive_request(
+                    async move |request: InitializeRequest, responder, _cx| {
+                        responder.respond(InitializeResponse::new(request.protocol_version))
+                    },
+                    agent_client_protocol::on_receive_request!(),
+                )
+                .on_receive_request(
+                    async move |_request: NewSessionRequest, responder, _cx| {
+                        responder
+                            .respond(NewSessionResponse::new(SessionId::from("timeout-session")))
+                    },
+                    agent_client_protocol::on_receive_request!(),
+                )
+                .on_receive_request(
+                    async move |_request: PromptRequest, _responder, _cx| {
+                        std::future::pending::<Result<(), Error>>().await
+                    },
+                    agent_client_protocol::on_receive_request!(),
+                );
+            let _ = builder.connect_to(agent_channel).await;
+        });
+
+        let buffer = Arc::new(Mutex::new(StreamBuffer::default()));
+        let signal = StreamSignal::default();
+        let correlation = DshCorrelation::offline();
+        let done = signal.done.clone();
+        let timeouts = AcpTimeouts {
+            initialize: Duration::from_secs(2),
+            new_session: Duration::from_secs(2),
+            prompt: Duration::from_millis(50),
+        };
+
+        let status = tokio::time::timeout(
+            Duration::from_secs(2),
+            run_acp_turn_with_timeouts(
+                client_channel,
+                PathBuf::from("/tmp/acp-stream-ui"),
+                "prompt".to_string(),
+                &buffer,
+                &signal,
+                &correlation,
+                &done,
+                timeouts,
+            ),
+        )
+        .await
+        .expect("stalled session/prompt must time out promptly");
+        agent_task.abort();
+        assert!(status.starts_with("turn error:"), "{status}");
+        assert!(status.contains("session/prompt timed out"), "{status}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn child_process_is_killed_and_reaped_after_request_timeout() {
+        let mut cmd = tokio::process::Command::new("/bin/sh");
+        cmd.args(["-c", "exec sleep 30"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let child = cmd.spawn().expect("spawn stalled dummy child");
+        let pid = child.id().expect("spawned child must have a PID");
+
+        let buffer = Arc::new(Mutex::new(StreamBuffer::default()));
+        let signal = StreamSignal::default();
+        let done = signal.done.clone();
+        let timeouts = AcpTimeouts {
+            initialize: Duration::from_millis(50),
+            new_session: Duration::from_secs(2),
+            prompt: Duration::from_secs(2),
+        };
+
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            run_child_acp_turn(
+                child,
+                PathBuf::from("/tmp/acp-stream-ui"),
+                "prompt".to_string(),
+                &buffer,
+                &signal,
+                &done,
+                timeouts,
+            ),
+        )
+        .await
+        .expect("timeout must fall through to child kill and reap promptly");
+
+        let status = lock_buffer(&buffer).status.clone();
+        assert!(status.starts_with("turn error:"), "{status}");
+        assert!(status.contains("initialize timed out"), "{status}");
+
+        // Verify the child process is no longer alive (reaped, not zombie/running).
+        let proc_dir = PathBuf::from(format!("/proc/{pid}"));
+        if PathBuf::from("/proc").is_dir() {
+            assert!(
+                !proc_dir.exists(),
+                "timed-out child process {pid} must be killed and reaped"
+            );
+        }
     }
 }
