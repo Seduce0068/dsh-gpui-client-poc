@@ -1,7 +1,7 @@
 # edition = "2024" の MSRV は Rust 1.85.0（2024 edition は 1.85 で安定化）。
-# gpui 0.3.0 の依存グラフが rustc >= 1.89 を要求するため（smol_str 0.3.7 等）、
-# 実効 MSRV は 1.100.1。
+# gpui 0.3.0 の依存グラフが rustc >= 1.89 を要求する（smol_str 0.3.7 等）。
+# 最新 stable に自動追従させる。
 [toolchain]
-channel = "1.100.1"
+channel = "stable"
 profile = "minimal"
 components = ["rustfmt", "clippy"]
