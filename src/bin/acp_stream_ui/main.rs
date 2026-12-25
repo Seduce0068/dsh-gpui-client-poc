@@ -468,3 +468,8 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod tests_snapshots;
+#[cfg(test)]
+mod ui_snapshot;
