@@ -1,53 +1,50 @@
+# 個人リポジトリ共通の再利用可能ワークフローへ委譲する。
 name: CI
 
 on:
   push:
+    branches:
+      - master
   pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
   gates:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 15
-    env:
-      CARGO_TERM_COLOR: always
-      CARGO_INCREMENTAL: "0"
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      CARGO_PROFILE_TEST_DEBUG: "0"
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
+    uses: Seduce0068/workflows/.github/workflows/rust-gates.yml@53f48f1dd3d6a3fc524966a389fc640fe9fd515d # v1
+    with:
+      rust_toolchain: "stable"
+      locked: true
+      timeout_minutes: 30
+      apt_packages: |
+        libxcb1-dev
+        libxkbcommon-dev
+        libxkbcommon-x11-dev
+      # cargo audit を実行する。GPUI 系推移依存の既知 advisory は
+      # .cargo/audit.toml の許容リストで管理し、無効化はしない。
+      audit: true
+      # §15: unsafe は lint でも検知してビルド失敗とする。
+      clippy_args: "-D clippy::undocumented_unsafe_blocks"
+      warn_rs_bytes: 45000
+      max_rs_bytes: 49999
+      extra_gates: |
+        bash -n scripts/smoke-gui.sh
 
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@c5a29ddb4d9d194e7c84ec8c3fba61b1c31fee8c # stable
-        with:
-          toolchain: "1.94"
-          components: clippy
+  lint-gates:
+    if: github.event_name == 'pull_request'
+    uses: Seduce0068/workflows/.github/workflows/lint-gates.yml@53f48f1dd3d6a3fc524966a389fc640fe9fd515d # v1
+    with:
+      mode: diff
 
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2d54d59c4 # v2.8.2
-        with:
-          cache-on-failure: false
-
-      - name: Lint
-        run: cargo clippy --all-targets -- -D warnings -D clippy::undocumented_unsafe_blocks
-
-      - name: Test
-        run: cargo test
-
-      - name: Install cargo-audit
-        uses: taiki-e/install-action@80f4883cae4860e8891ed6fc2a8599252a5a404e # v2.71.0
-        with:
-          tool: cargo-audit@0.22.1
-
-      - name: Cargo audit
-        run: cargo audit
-
-  secret-gates:
+  secret-scan:
+    # reusable secret-gates.yml@v1 は repo-local .betterleaks.toml を自動読込しないため、
+    # 合成fixture allowlist が必要なこのrepoでは同等のinline scanを使う（config対応後にreusableへ戻す）。
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
