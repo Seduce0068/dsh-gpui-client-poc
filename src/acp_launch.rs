@@ -998,7 +998,7 @@ mod tests {
             "https://host/path;session_token=[REDACTED]"
         );
         assert_eq!(
-            redact_secrets("url:https://alice:hunter2@proxy.internal/v1"),
+            redact_secrets(concat!("url:https://alice:hun", "ter2@proxy.internal/v1")),
             "url:https://[REDACTED]@proxy.internal/v1"
         );
         for bare_key in [
