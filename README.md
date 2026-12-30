@@ -225,9 +225,7 @@ Apache-2.0 本文は [LICENSE-APACHE.txt](LICENSE-APACHE.txt) に保持してい
 
 ## 方針
 
-詳細はローカルの
-`passkey-gateway/docs/dsh-client-gpui-migration-2026-11-16.md` を参照
-（非公開資料のため GitHub には含まない）。
+詳細は非公開の設計メモに基づく（本リポジトリには非公開資料を含まない）。
 ユーザーにより案C（既存 Web 併存 + ACP 経由の GPUI ネイティブクライアント）
 が選択済み。
 
