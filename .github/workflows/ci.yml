@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   gates:
-    uses: Seduce0068/workflows/.github/workflows/rust-gates.yml@ebbd5615178288be31bd05eeee7e087804ca999e # v1
+    uses: Seduce0068/workflows/.github/workflows/rust-gates.yml@53f48f1dd3d6a3fc524966a389fc640fe9fd515d # v1
     with:
       rust_toolchain: "stable"
       locked: true
@@ -38,6 +38,71 @@ jobs:
 
   lint-gates:
     if: github.event_name == 'pull_request'
-    uses: Seduce0068/workflows/.github/workflows/lint-gates.yml@ebbd5615178288be31bd05eeee7e087804ca999e # v1
+    uses: Seduce0068/workflows/.github/workflows/lint-gates.yml@53f48f1dd3d6a3fc524966a389fc640fe9fd515d # v1
     with:
       mode: diff
+
+  secret-scan:
+    # reusable secret-gates.yml@v1 は repo-local .betterleaks.toml を自動読込しないため、
+    # 合成fixture allowlist が必要なこのrepoでは同等のinline scanを使う（config対応後にreusableへ戻す）。
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: チェックアウト（全履歴）
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Go ツールチェーン
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: "1.26"
+          cache: false
+
+      - name: Betterleaks の導入
+        shell: bash
+        env:
+          VERSION: v1.10.1
+        run: |
+          set -euo pipefail
+          go install "github.com/betterleaks/betterleaks@${VERSION}"
+          gobin="$(go env GOBIN)"
+          if [ -z "$gobin" ]; then
+            gobin="$(go env GOPATH)/bin"
+          fi
+          exe=""
+          case "$(uname -s)" in
+            MINGW*|MSYS*|CYGWIN*) exe=".exe" ;;
+          esac
+          "${gobin}/betterleaks${exe}" --version
+
+      - name: 全履歴スキャン
+        shell: bash
+        run: |
+          set -euo pipefail
+          gobin="$(go env GOBIN)"
+          if [ -z "$gobin" ]; then
+            gobin="$(go env GOPATH)/bin"
+          fi
+          exe=""
+          case "$(uname -s)" in
+            MINGW*|MSYS*|CYGWIN*) exe=".exe" ;;
+          esac
+          bin="${gobin}/betterleaks${exe}"
+          # 出力文字列ではなく、スキャナの終了コードで成否を判定する。
+          # ローカルの .betterleaks.toml allowlist（合成fixture限定）を読み込む。
+          config_args=()
+          if [ -f .betterleaks.toml ]; then
+            config_args=(--config .betterleaks.toml)
+          fi
+          set +e
+          "$bin" git --no-banner --redact --exit-code 1 "${config_args[@]}" .
+          status=$?
+          set -e
+          if [ "$status" -ne 0 ]; then
+            echo 'Betterleaks detected a credential in the repository history.' >&2
+            exit "$status"
+          fi

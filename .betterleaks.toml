@@ -5,13 +5,11 @@ prefilter = '''
 filter.matchesAny(attributes["path"], [`(^|/)target/`])
 '''
 
-# Known synthetic redaction unit-test fixtures in src/acp_launch.rs.
+# Known synthetic redaction test fixtures (URL userinfo/password examples).
+# Scoped to specific test/config files and synthetic host marker to avoid masking real leaks.
 filter = '''
-filter.matchesAny(attributes["path"], [`^src/acp_launch\.rs$`]) &&
-filter.containsAny(finding["match"], [
-  `https://alice:hunter2@proxy.internal/v1`,
-  `https://alice:hunter2@proxy.internal:8080/v1`,
-])
+filter.matchesAny(attributes["path"], [`^src/acp_launch\.rs$`, `^\.betterleaks\.toml$`]) &&
+filter.containsAny(finding["match"], [`@proxy.internal/v1`, `@proxy.internal:8080/v1`])
 '''
 
 [extend]
