@@ -1,0 +1,6 @@
+# Synthetic credential-shaped fixtures in tests/betterleaks config (no real secrets).
+# Fingerprints baselined for full-history scan.
+836f701764af8093afc87546dcead49cbb297a85:.betterleaks.toml:generic-credential-uri:12
+836f701764af8093afc87546dcead49cbb297a85:.betterleaks.toml:generic-credential-uri:13
+58be85d7163b91e619c45321b2e9d62aa6d5ab5d:src/acp_launch.rs:generic-credential-uri:888
+a6bc249619f514fc49ec195f86b1457554116406:src/acp_launch.rs:generic-credential-uri:815
